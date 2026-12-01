@@ -42,6 +42,7 @@ struct HookProcs {
             const Keys::Code c = Keys::fromHook(k->vkCode, k->flags & LLKHF_EXTENDED);
             const quint32 scan = k->scanCode | (k->flags & LLKHF_EXTENDED ? 0x100 : 0);
             if (k->dwExtraInfo == EG_SIGNATURE) {
+                g_hook->tell(c, scan, down, Clock::us());
                 g_hook->own(c, down);
                 if (g_hook->m_watch) g_hook->seen(c, down, false, scan, Clock::us(), 2);
             }
@@ -52,6 +53,7 @@ struct HookProcs {
                 const bool eat = g_hook->handle(c, down, scan, 0, 0, caps, (k->flags & LLKHF_INJECTED) && !askAll() ? 0 : int(Hook::Ask));
                 if (g_hook->m_watch) g_hook->seen(c, down, repeat, scan, us, eat);
                 if (eat) return 1;
+                g_hook->tell(c, scan, down, us);
             }
         }
         return CallNextHookEx(nullptr, n, w, l);
@@ -109,13 +111,22 @@ struct HookProcs {
         const auto dev = [&] { return k.who ? k.who(quint64(reinterpret_cast<quintptr>(ri.header.hDevice))) : -1; };
         if (ri.header.dwType == RIM_TYPEKEYBOARD) {
             const RAWKEYBOARD &r = ri.data.keyboard;
-            if (r.ExtraInformation == ULONG(EG_SIGNATURE) || r.VKey == 0xFF) return;
-            const bool ext = r.Flags & RI_KEY_E0;
+            if (r.VKey == 0xFF || r.VKey == 0xE8 || r.VKey == VK_PACKET || r.MakeCode == 0x21D) return;
+            const bool ext = r.Flags & RI_KEY_E0, down = !(r.Flags & RI_KEY_BREAK);
             UINT vk = r.VKey;
             if (vk == VK_SHIFT) vk = r.MakeCode == 0x36 ? VK_RSHIFT : VK_LSHIFT;
             else if (vk == VK_CONTROL) vk = ext ? VK_RCONTROL : VK_LCONTROL;
             else if (vk == VK_MENU) vk = ext ? VK_RMENU : VK_LMENU;
-            k.raw(Keys::fromHook(vk, ext), r.MakeCode | (ext ? 0x100 : 0), !(r.Flags & RI_KEY_BREAK), dev());
+            const Keys::Code c = Keys::fromHook(vk, ext);
+            const quint32 scan = r.MakeCode | (ext ? 0x100u : 0u);
+            const bool unheard = k.unheard(c, scan, down);
+            if (r.ExtraInformation == ULONG(EG_SIGNATURE)) {
+                if (!unheard) return;
+                k.own(c, down);
+                if (k.m_watch) k.seen(c, down, false, scan, Clock::us(), 2);
+                return;
+            }
+            k.raw(c, scan, down, dev(), unheard);
             return;
         }
         if (ri.header.dwType != RIM_TYPEMOUSE) return;
@@ -156,13 +167,13 @@ struct HookProcs {
             if (r.usButtonFlags & b.flag) {
                 quint32 c = b.button;
                 if (swap && c <= Keys::RButton) c = c == Keys::LButton ? quint32(Keys::RButton) : quint32(Keys::LButton);
-                k.raw(Keys::mouse(c), 0, b.down, d);
+                k.raw(Keys::mouse(c), 0, b.down, d, false);
             }
         if (r.usButtonFlags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)) {
             const bool pos = short(r.usButtonData) > 0;
             const Keys::Code c = Keys::mouse(r.usButtonFlags & RI_MOUSE_WHEEL ? (pos ? Keys::WheelUp : Keys::WheelDown) : pos ? Keys::WheelRight : Keys::WheelLeft);
-            k.raw(c, 0, true, d);
-            k.raw(c, 0, false, d);
+            k.raw(c, 0, true, d, false);
+            k.raw(c, 0, false, d, false);
         }
     }
 
@@ -214,6 +225,7 @@ void Hook::stop() {
     m_engagedBind.clear();
     m_wait.clear();
     m_keys.clear();
+    m_told.clear();
     m_lastMouse = -1;
     m_rawKeysOn = m_rawMouseOn = m_timing = false;
     m_recording = m_recMoves = m_recRaw = m_recDevs = m_capture = m_watch = m_watchQuiet = false;
@@ -274,7 +286,7 @@ void Hook::updateMouse() {
     if (want && !m_mouse) m_mouse = SetWindowsHookExW(WH_MOUSE_LL, HookProcs::mouse, GetModuleHandleW(nullptr), 0);
     else if (!want)
         if (void *h = m_mouse.exchange(nullptr)) UnhookWindowsHookEx(static_cast<HHOOK>(h));
-    const bool rawMouse = m_recRaw || m_recDevs || m_watch || m_tableRawMouse, rawKeys = m_recDevs || m_watch || m_tableRawKeys;
+    const bool rawMouse = m_recRaw || m_recDevs || m_watch || m_tableRawMouse, rawKeys = (m_recDevs || m_watch || m_tableRawKeys) && !m_capture && !m_rawRest;
     const auto raw = [this](USHORT usage, bool on) {
         RAWINPUTDEVICE rd{1, usage, DWORD(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? static_cast<HWND>(m_window) : nullptr};
         return RegisterRawInputDevices(&rd, 1, sizeof rd) && on;
@@ -369,6 +381,10 @@ void Hook::setCapture(bool on) {
     if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
 }
 
+void Hook::setRawRest(bool on) {
+    if (m_rawRest.exchange(on) != on && m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
+}
+
 void Hook::reinstall() {
     if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_REINSTALL, 0, 0);
 }
@@ -460,8 +476,48 @@ void Hook::expire(qint64 now) {
     }
 }
 
-// Raw input says where something came from.
-void Hook::raw(Keys::Code c, quint32 scan, bool down, int dev) {
+// Windows doesn't call the keyboard hook of a program that reads the keyboard's raw input and has one of its own windows
+// in front. Nobody documents it; it was measured (Windows 11). So what the hook wasn't called for is taken from raw input.
+void Hook::tell(Keys::Code c, quint32 scan, bool down, qint64 us) {
+    if (!m_rawKeysOn && m_threadId) return;
+    m_told.push_back({c, scan, down, us});
+    while (m_told.size() > 64) m_told.pop_front();
+}
+
+static bool sameKey(Keys::Code a, quint32 scanA, Keys::Code b, quint32 scanB) {
+    return a == b || (scanA && (scanA & 0x7f) == (scanB & 0x7f) && Keys::kind(a) == Keys::Keyboard && Keys::kind(b) == Keys::Keyboard);
+}
+
+// The hook is always called first. What another program's hook kept to itself is never heard of again.
+bool Hook::told(Keys::Code c, quint32 scan, bool down, qint64 us) {
+    while (!m_told.empty() && us - m_told.front().us > 250000) m_told.pop_front();
+    for (auto it = m_told.begin(); it != m_told.end(); ++it)
+        if (it->down == down && sameKey(it->code, it->scan, c, scan)) {
+            m_told.erase(it);
+            return true;
+        }
+    return false;
+}
+
+bool Hook::unheard(Keys::Code c, quint32 scan, bool down) {
+    if (told(c, scan, down, Clock::us()) || !m_keyboard || !m_rawKeysOn) return false;
+    if (!down && m_down[slot(c)]) return true;  // pressed while a window of ours was in front, let go when another one is
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+// Raw input says where something came from. unheard: the hook wasn't called for it.
+void Hook::raw(Keys::Code c, quint32 scan, bool down, int dev, bool unheard) {
+    if (unheard) {
+        const bool repeat = down && isDown(c);
+        const qint64 us = Clock::us();
+        m_open = true;
+        const bool hot = handle(c, down, scan, 0, 0, GetKeyState(VK_CAPITAL) & 1, dev);
+        m_open = false;
+        m_swallowed[slot(c)] = false;  // the window in front has got it, so it has to get the release as well
+        if (m_watch) seen(c, down, repeat, scan, us, hot);
+    }
     if (m_watch) {
         HookEvent e{HookEvent::From};
         e.code = c;
@@ -471,7 +527,7 @@ void Hook::raw(Keys::Code c, quint32 scan, bool down, int dev) {
         e.us = Clock::us();
         post(e);
     }
-    const auto same = [&](const HookEvent &e) { return e.code == c || (scan && (e.scan & 0x7f) == (scan & 0x7f) && Keys::kind(e.code) == Keys::Keyboard); };
+    const auto same = [&](const HookEvent &e) { return sameKey(c, scan, e.code, e.scan); };
     for (WaitingKey &w : m_keys)
         if (!w.known && w.e.down == down && same(w.e)) {
             w.e.dev = dev;
@@ -706,7 +762,7 @@ bool Hook::handle(Keys::Code c, bool down, quint32 scan, int x, int y, bool caps
     }
 
     // ---- bindings of the profile
-    if (!quiet && !asked && !table->layers.isEmpty()) {
+    if (!quiet && !asked && !m_open && !table->layers.isEmpty()) {  // in the open both would come, the key and what it's bound to
         int l = m_layer;
         const int once = m_oneShot;
         if (once >= 0 && !Keys::modOf(c)) {

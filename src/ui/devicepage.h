@@ -72,6 +72,14 @@ private:
     QHash<int, QTreeWidgetItem *> m_rows;
     bool m_running = false, m_new = false;
     qint64 m_start = 0, m_escape = 0;
+    struct Heard {
+        Keys::Code code;
+        quint32 scan;
+        bool down;
+        qint64 us;
+    };
+    QVector<Heard> m_heard;                  // lately, so that what this window gets isn't counted twice
+    void fromWindow(const class QKeyEvent *e);
     qint64 m_elsewhere = 0;                  // presses came from another device than the chosen one
     void say();
 };

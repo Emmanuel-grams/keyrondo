@@ -195,7 +195,7 @@ C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake a
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 2.0.0 -Notes "What changed"
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 2.0.1 -Notes "What changed"
 ```
 
 The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
@@ -206,7 +206,8 @@ src/core     keys, expressions, the macro model, what every action is and does
 src/engine   hooks, sending input, timing, the interpreter, triggers, screen, windows
 src/auto     the Automation side: Office, browser, window elements, tables, PDF, scripts, recipes
 src/ui       EG Player's theme, pages, editors, accessibility
-tests        engine tests (fake output, nothing is really pressed), UI checks, egauto (Excel, Word, a browser and scripts
+tests        engine tests (fake output, nothing is really pressed), UI checks, eglive (a real window in front and real hooks;
+             presses only F21 to F24), egauto (Excel, Word, a browser and scripts
              on files of its own) and egfilm, which makes the film
 tools        padconvert makes assets/pads out of the models in models/original
 ```

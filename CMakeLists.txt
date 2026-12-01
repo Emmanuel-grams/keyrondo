@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 2.0.0 LANGUAGES CXX RC)
+project(Keyrondo VERSION 2.0.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,4 +73,7 @@ target_link_libraries(eglist PRIVATE egcore)
 if(TARGET egui)
   add_executable(egfilm EXCLUDE_FROM_ALL tests/film.cpp)
   target_link_libraries(egfilm PRIVATE egui Qt6::Test)
+  # with a real window in front and real hooks, for a few seconds: what nothing else can show
+  add_executable(eglive EXCLUDE_FROM_ALL tests/live.cpp)
+  target_link_libraries(eglive PRIVATE egui Qt6::Test)
 endif()

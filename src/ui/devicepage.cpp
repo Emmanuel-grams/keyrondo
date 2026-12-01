@@ -236,6 +236,8 @@ void KeyCheck::setRunning(bool on) {
     m_view->setGrab(on);
     if (on && !was) {
         m_start = Clock::us();
+        m_escape = 0;
+        m_heard.clear();
         qApp->installEventFilter(this);
         m_view->setFocus(Qt::OtherFocusReason);
         m_timer.start();
@@ -259,6 +261,7 @@ bool KeyCheck::eventFilter(QObject *o, QEvent *e) {
     case QEvent::KeyPress: case QEvent::KeyRelease: case QEvent::ShortcutOverride: case QEvent::Shortcut: {
         auto *w = qobject_cast<QWidget *>(o);
         if (!m_running || !w || w->window() != window() || !window()->isActiveWindow()) break;
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) fromWindow(static_cast<QKeyEvent *>(e));
         e->accept();
         return true;
     }
@@ -267,8 +270,32 @@ bool KeyCheck::eventFilter(QObject *o, QEvent *e) {
     return QWidget::eventFilter(o, e);
 }
 
+// A key that this window gets is a key that works: should neither the hook nor raw input tell of it, it counts all the same.
+void KeyCheck::fromWindow(const QKeyEvent *k) {
+    quint32 vk = k->nativeVirtualKey();
+    const quint32 scan = k->nativeScanCode();
+    if (!vk || k->isAutoRepeat()) return;
+    if (vk == 0x10 && (scan & 0x7f) == 0x36) vk = 0xA1;  // Windows calls both of them Shift here
+    HookEvent e{HookEvent::Seen};
+    e.code = Keys::fromHook(vk, scan & 0x100);
+    e.scan = scan;
+    e.down = k->type() == QEvent::KeyPress;
+    e.us = Clock::us();
+    e.index = 0;
+    QTimer::singleShot(120, this, [this, e] {  // those come from another thread, maybe a little later
+        if (!m_running) return;
+        for (const Heard &h : std::as_const(m_heard))
+            if (h.down == e.down && (h.code == e.code || (h.scan && (h.scan & 0x7f) == (e.scan & 0x7f))) && std::abs(h.us - e.us) < 200000) return;
+        put(e);
+    });
+}
+
 void KeyCheck::put(const HookEvent &e) {
     if (!m_running) return;
+    if (e.type == HookEvent::Seen && !e.repeat && Keys::kind(e.code) == Keys::Keyboard) {
+        m_heard.append({e.code, e.scan, e.down, e.us});
+        if (m_heard.size() > 60) m_heard.remove(0, 20);
+    }
     if (e.type == HookEvent::Seen && !e.repeat) {
         m_view->setPressed(e.code, e.down && !Keys::isWheel(e.code));
         if (e.down) m_view->addSeen(e.code);

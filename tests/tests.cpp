@@ -811,6 +811,50 @@ private slots:
         QCOMPARE(ran(), 1);
     }
 
+    void keysUnheard() {  // Windows leaves out the hook of a program that reads raw input and has its own window in front
+        plug(fakeDevices());
+        deviceMacro("F15", {{QStringLiteral("kb:1234:0001"), QStringLiteral("Alpha"), true, false}});
+        Hook &h = eng->hook();
+        const int one = eng->devices().index(101), two = eng->devices().index(102);
+        h.simulateRaw(K("F15"), true, two, true);
+        QVERIFY(h.isDown(K("F15")));  // the emergency stop looks at that
+        h.simulateRaw(K("F15"), false, two, true);
+        QVERIFY(!h.isDown(K("F15")));
+        QCOMPARE(ran(), 0);
+        h.simulateRaw(K("F15"), true, one, true);
+        h.simulateRaw(K("F15"), true, one, true);  // repeats
+        h.simulateRaw(K("F15"), false, one, true);
+        QCOMPARE(ran(), 1);
+        // the window has got it, so it gets the release as well, also when the hook is called again by then
+        h.simulateRaw(K("F15"), true, one, true);
+        QVERIFY(!h.simulate(K("F15"), false, one));
+        QCOMPARE(ran(), 1);
+        // the check
+        QSignalSpy seen(eng, &Engine::watched);
+        h.setWatch(true, true);
+        h.simulateRaw(K("F15"), true, one, true);
+        h.simulateRaw(K("F15"), true, one, true);
+        h.simulateRaw(K("F15"), false, one, true);
+        QCOMPARE(ran(), 0);
+        KeyStats s;
+        for (const auto &x : seen) s.put(x[0].value<HookEvent>());
+        QCOMPARE(s.presses().size(), 1);
+        QVERIFY(s.presses()[0].code == K("F15") && s.presses()[0].dev == one && s.presses()[0].up > 0 && s.presses()[0].repeats == 1);
+        h.setWatch(false, false);
+        // what the hook was called for is known when raw input tells of it, once
+        const qint64 t = 5000000;
+        h.simulateTold(K("F15"), 0x66, true, t);
+        h.simulateTold(K("F15"), 0x66, false, t + 100);
+        QVERIFY(!h.wasTold(K("F16"), 0x67, true, t + 200));
+        QVERIFY(h.wasTold(K("F15"), 0x66, true, t + 200));
+        QVERIFY(!h.wasTold(K("F15"), 0x66, true, t + 200));
+        QVERIFY(h.wasTold(K("F15"), 0, false, t + 300));
+        h.simulateTold(K("NumEnter"), 0x11c, true, t);
+        QVERIFY(h.wasTold(K("Enter"), 0x1c, true, t + 100));  // another name for the same key
+        h.simulateTold(K("F15"), 0x66, true, t);
+        QVERIFY(!h.wasTold(K("F15"), 0x66, true, t + 400000));  // another program kept that one
+    }
+
     // ------------------------------------------------------------------------------------------- customising
     void styles() {  // whatever someone chooses, it can be read
         for (const char *base : {"dark", "black", "soft", "light"})

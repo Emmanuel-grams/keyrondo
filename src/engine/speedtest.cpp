@@ -211,6 +211,7 @@ void SpeedTest::work() {
         }
     });
     while (!ready) Sleep(5);
+    m_e->hook().setRawRest(true);  // else the hook, which is to be measured, isn't called for this window
     const HWND win = window;
     for (int i = 0; i < 40 && GetForegroundWindow() != win; ++i) Sleep(10);
     Sleep(150);
@@ -278,6 +279,7 @@ void SpeedTest::work() {
         if (g_escape || m_stop) error = behind ? QStringLiteral("Stopped: another window came to the front.") : m_e->blocked() ? QStringLiteral("Stopped: %1 has started.").arg(m_e->blockedBy()) : QStringLiteral("Cancelled.");
         else if (!ok) error = QStringLiteral("No steady speed was found. Close programs that are busy and try again.");
     }
+    m_e->hook().setRawRest(false);
     PostMessageW(win, WM_CLOSE, 0, 0);
     ui.join();
     if (!error.isEmpty()) p = SpeedProfile();

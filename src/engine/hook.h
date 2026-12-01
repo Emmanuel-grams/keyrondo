@@ -69,6 +69,9 @@ public:
     // When each mouse has moved lately, in us; forgets it.
     QHash<int, QVector<qint64>> takeMoves();
     void setCapture(bool on);
+    // For measuring: raw input of the keyboard rests. Windows leaves this program's hook out while it's on and one of its
+    // own windows is in front.
+    void setRawRest(bool on);
     void setLayer(int l) { m_layer = l; }
     void setOneShot(int l) { m_oneShot = l; }
     int layer() const { return m_layer; }
@@ -97,13 +100,18 @@ public:
     // Feeds an event through the matching, as if it came from Windows (tests). True: swallowed.
     enum { Ask = -2 };  // the device isn't known yet: raw input will say
     bool simulate(Keys::Code c, bool down, int dev = 0) { return handle(c, down, 0, 0, 0, false, dev); }
-    void simulateRaw(Keys::Code c, bool down, int dev) { raw(c, 0, down, dev); }
+    void simulateRaw(Keys::Code c, bool down, int dev, bool unheard = false) { raw(c, 0, down, dev, unheard); }
+    void simulateTold(Keys::Code c, quint32 scan, bool down, qint64 us) { tell(c, scan, down, us); }
+    bool wasTold(Keys::Code c, quint32 scan, bool down, qint64 us) { return told(c, scan, down, us); }
     void simulateTime(qint64 us) { expire(us); }
 
 private:
     friend struct HookProcs;
     bool handle(Keys::Code c, bool down, quint32 scan, int x, int y, bool caps, int dev, int wheel = 0);
-    void raw(Keys::Code c, quint32 scan, bool down, int dev);
+    void raw(Keys::Code c, quint32 scan, bool down, int dev, bool unheard);
+    void tell(Keys::Code c, quint32 scan, bool down, qint64 us);
+    bool told(Keys::Code c, quint32 scan, bool down, qint64 us);
+    bool unheard(Keys::Code c, quint32 scan, bool down);
     void expire(qint64 now);
     void flushKeys(qint64 now);
     void key(HookEvent e, int dev);
@@ -128,7 +136,7 @@ private:
     std::shared_ptr<const Table> m_table;
     std::atomic<bool> m_tableMouse{false}, m_tableMoves{false};
     std::atomic<bool> m_suspended{false}, m_recording{false}, m_recMoves{false}, m_recRaw{false}, m_capture{false};
-    std::atomic<bool> m_light{false}, m_recDevs{false}, m_watch{false}, m_watchQuiet{false};
+    std::atomic<bool> m_light{false}, m_rawRest{false}, m_recDevs{false}, m_watch{false}, m_watchQuiet{false};
     std::atomic<bool> m_tableRawKeys{false}, m_tableRawMouse{false}, m_rawKeysOn{false}, m_rawMouseOn{false};
     std::atomic<int> m_layer{0}, m_oneShot{-1};
 
@@ -163,6 +171,14 @@ private:
     std::deque<WaitingKey> m_keys;  // in the order they came
     bool m_mouseAfter = true;       // a mouse button that's kept from programs is still reported with its device
     bool m_timing = false;
+    struct Told {
+        Keys::Code code;
+        quint32 scan;
+        bool down;
+        qint64 us;
+    };
+    std::deque<Told> m_told;        // what the hook was called for and raw input hasn't told yet
+    bool m_open = false;            // what is handled now can't be kept from programs
     int m_lastMouse = -1;
     QHash<int, QVector<qint64>> m_moves;
     std::mutex m_movesLock;
