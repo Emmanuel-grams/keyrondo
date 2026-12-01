@@ -1,0 +1,217 @@
+<p align="center">
+  <img src="assets/keyrondo.png" width="150" alt="Keyrondo icon">
+</p>
+
+<h1 align="center">Keyrondo</h1>
+
+<p align="center">Macros for games. Automation for everything else.<br>A fast, native Windows app, free and open source.</p>
+
+<p align="center">
+  <a href="https://github.com/Emmanuel-grams/keyrondo/releases/latest"><b>Download the installer</b></a> ·
+  <a href="docs/GAMING.md">Gaming</a> ·
+  <a href="docs/AUTOMATION.md">Automation</a> ·
+  <a href="docs/FEATURES.md">All features</a> ·
+  <a href="docs/RESEARCH.md">Research</a>
+</p>
+
+<p align="center">
+  <a href="docs/film.mp4"><img src="docs/film.webp" width="900" alt="A short film of Keyrondo: a macro on its timeline, the 3D controller, and a flow that checks invoices"></a><br>
+  <sub>The app itself, one minute. <a href="docs/film.mp4">With sound, and in full size</a></sub>
+</p>
+
+Keyrondo has two sides, and a switch between them at the top left.
+
+## Gaming
+
+![The editor and its timeline](docs/macros.png)
+
+- **Record** keyboard, mouse and controller triggers, then fix it: in a list, or on a **timeline** where every key is a bar you can drag.
+- **Play** once, a number of times, while a key is held, as a toggle, in press / hold / release parts, or one step per press.
+  Delays don't drift, any macro stops at once, and no key ever stays stuck.
+- **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a time, a program, a picture on the screen…
+- **Frames**: time a macro in a game's frames, also on the pictures the game really draws.
+- **Maximum speed**, with the cap for your PC and for each game found by itself.
+- **Bindings**: change what any key does, per program, with layers, turbo and tap / hold.
+- **Devices**: a macro can take its input from certain keyboards, mice or controllers only. Checks for all of them, with a
+  **3D skeleton of your controller** that follows the one in your hands.
+- **Blocked games**: while a game on your list runs, macros are off. Nothing here hides from anti-cheat.
+
+![The check of a controller](docs/pad.png)
+
+More: [docs/GAMING.md](docs/GAMING.md)
+
+## Automation
+
+![A flow](docs/flows.png)
+
+- **Flows across programs**: Excel, Word, PowerPoint, Outlook, web pages, the windows of other programs, PDFs, files, databases, mail servers.
+- **46 recipes**, half of them with sample files to try them on at once: invoices from a list, matching the bank with the books, checking
+  supplier invoices, reports from many workbooks, payment reminders, web forms, price watching, filing documents…
+- **Scripts**: AutoHotkey, PowerShell, Python, batch, VBScript, JavaScript. Edit and run them here, keep them on, or use them in
+  flows with the flow's variables.
+- **Tables** as variables: filter, sort, group, join, compare, compute. More than 120 functions.
+- **When something fails**: go on with the next item, try again, run another flow, keep a picture of the screen.
+- **Work lists** that remember what is done, **passwords** in Windows' own vault, a **check** that finds mistakes before they happen,
+  **earlier versions**, **documentation** at a click, and a **history** of every run with the time of each step.
+
+![Recipes](docs/recipes.png)
+
+More: [docs/AUTOMATION.md](docs/AUTOMATION.md)
+
+## Getting it
+
+[Download the installer](https://github.com/Emmanuel-grams/keyrondo/releases/latest) for Windows 10 and 11 (64-bit) and run it; it
+needs no administrator. The exe isn't code-signed, so SmartScreen may ask the first time: *More info › Run anyway*. Its SHA-256 is in
+`latest.json` beside it. Excel, Word, PowerPoint and Outlook are used where they're installed; AutoHotkey and Python as well.
+
+## Keys
+
+| | |
+|---|---|
+| `Ctrl+Alt+Esc` | **Stop everything**, from anywhere |
+| hold `Esc` for 15 s | **Emergency stop**: everything that runs ends, whatever else is going on. Key or combination, time, or *as soon as it's pressed*: Settings |
+| `Ctrl+Alt+Pause` | Hotkeys, bindings and snippets off / on |
+| `Ctrl+Alt+F9` | Record: start and stop |
+| `Ctrl+Alt+Space` | Run a macro by typing its name |
+| `Ctrl+Alt+F8` | Scan the game in front for its speed |
+| `F5` / `Shift+F5` / `F6` / `F10` | Play / stop / pause / one action |
+| `F9`, or click a line number | Breakpoint |
+| `Ctrl+I`, or `Enter` in the list | Insert an action |
+| `Alt+1` / `Alt+2` | Gaming / Automation |
+| `Ctrl+1` … `Ctrl+7` | Pages |
+| `Ctrl+K` / `Ctrl+U` / `Ctrl+,` | Customise / accessibility / settings |
+
+The first five can be changed in *File › Settings*.
+
+## Customise
+
+![Customise](docs/custom.png)
+
+*File › Customise…* (`Ctrl+K`).
+
+- **Look**: dark, black, soft grey or light; any colour; corners; spacing. Changes when Keyrondo starts again; there's a button.
+- **Window**: the page at the start, which pages there are and in what order, the line at the bottom, always in front, what a
+  click on the tray icon does and which macros its menu has.
+- **Macros**: the list's order and what stands beside a name, line numbers, the question before deleting, and which actions have
+  a button of their own.
+- **New macros**: how they play, their timing and folder, how long a key is held and a delay takes.
+- **On screen**: colours and opacity of messages and of the frame display, its corner, size and what it shows, and where the
+  recording panel is.
+
+## Accessibility
+
+![Accessibility](docs/access.png)
+
+*File › Accessibility…* (`Ctrl+U`).
+
+- **Seeing**: everything up to 2.5 times as big (pages and dialogs that don't fit get scroll bars), high contrast (by itself
+  when Windows is set to it), colours without red against green, any font, less movement, and a thick frame around what has
+  the focus. These change when Keyrondo starts again; there's a button for that.
+- **Messages and sound**: larger messages, elsewhere on the screen and for longer, read aloud by a Windows voice, also when a
+  macro starts and ends; a sound for that; and a message when a macro plays a sound or speaks.
+- **Keys and mouse**: the keys of a hotkey one after another (by itself when Windows' sticky keys are on); press once instead
+  of holding, for macros, turbo and layers; a hotkey has to be held for a while; a second press soon after the first is
+  ignored; more time for double and long presses. “Stop every macro” always works at once.
+- **Screen readers** (Narrator, NVDA, JAWS) get a name for every control, the actions of a macro as sentences, and every
+  message on the screen. **The keyboard** reaches everything with `Tab`; a thin frame shows where it is. On the Bindings page
+  the arrow keys go from key to key.
+
+## Updates
+
+The version at the bottom right, or *Help › Check for updates…*. It turns into *↑ Update to …* when there's a newer one;
+*Download and install* does the rest: the installer runs without questions and Keyrondo comes back, in the notification
+area if it was there. Macros and settings stay. Running macros are stopped, after a question.
+
+- **Where from**: a GitHub repository (`owner/repo`, with `Keyrondo-Setup-<version>.exe` attached to its latest release), the
+  address of a `latest.json`, or a folder that `release.ps1` writes to. The standard one is this
+  repository; `-UpdateSource` of `release.ps1` builds another one in.
+- **Checked**: only https, and an installer from the internet whose SHA-256 isn't the published one is thrown away. Nothing
+  is installed without you clicking.
+- It looks at the start and once a day, quietly, and not while a blocked game runs. *Look for updates by itself* turns that
+  off, there or in the settings. A check sends nothing but the request itself.
+- If an antivirus holds the installer back (it isn't code-signed), the window says so and shows you the file.
+
+## Expressions
+
+Any number field takes an expression, and any text takes expressions in `{braces}` (`{{` is a plain brace):
+
+```
+count * 2 + rand(1, 5)          now('HH:mm')            clipboard()
+pixel(10, 20) == '#FF0000'      winactive('exe:game.exe')
+len(lines(read('C:\list.txt'))) regex(text, '\d+')      item[0]
+```
+
+`'Single quotes'` are taken literally, so paths and patterns need no doubling; `"double quotes"` know `\n` and `\t`.
+Variables: `mousex`, `mousey`, `window`, `app`, `clipboard`, `pass`, `args`, and your own.
+
+A window is written as part of its title, `exe:name.exe`, `class:Name`, `re:pattern`, or a mix.
+
+## Command line
+
+```
+Keyrondo.exe --run "Name"        Keyrondo.exe --stop "Name"       Keyrondo.exe --stop-all
+Keyrondo.exe --profile "Name"    Keyrondo.exe --suspend | --resume
+Keyrondo.exe --record            Keyrondo.exe --tray              Keyrondo.exe --data <folder>
+Keyrondo.exe --check-updates     Keyrondo.exe --update            Keyrondo.exe --measure | --quit
+```
+
+A second start hands these over to the copy that is already running.
+
+## Good to know
+
+- **Games:** many online games forbid macros, and some kick or ban for them. Check a game's rules first, and see *Blocked
+  games*. Keyrondo sends ordinary Windows input and does nothing to hide it.
+- **Administrator windows** can't be reached by ordinary programs. The status bar says so when one is in front; use
+  *File › Restart as administrator*.
+- **Recording records everything you type**, passwords too. Nothing is saved until the recording ends, and nothing
+  you record ever leaves the PC. The check of the keyboard forgets what it saw when it's cleared or Keyrondo ends.
+- **Imported macros and flows** can run programs and delete files. Keyrondo says what they could do and leaves such macros off.
+- **Text recognition** is Windows' own and reads the languages installed in Windows.
+- Macros, flows and scripts are in `%LOCALAPPDATA%\Keyrondo\library.json`, with daily copies in `backups`.
+- **Coming from EG Macros** (the name until 1.3): run the Keyrondo installer. It closes and removes EG Macros; at its first
+  start Keyrondo takes over the macros and settings from `%LOCALAPPDATA%\EGMacros` (that folder stays as it is), starting with
+  Windows, and desktop shortcuts that run a macro. `.egmacro` files still open. EG Macros' own *Check for updates* can't make
+  this step.
+
+## Credits
+
+The 3D models of the controllers are from sketchfab.com, under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/):
+[PS5 Controller](https://sketchfab.com/3d-models/ps5-controller-b7bb9c5102a04cb0b1966c6d02bad7d6) by Taohid Animation,
+[DualShoke 4](https://sketchfab.com/3d-models/dualshoke-4-fa268afa470744fabd87c478f88fc605) by YarikLegendary,
+[Playstation 3 dualshock](https://sketchfab.com/3d-models/playstation-3-dualshock-1608fc9924344b529d71a66f2560fcd3) by BayBird,
+[Xbox One Controller Free](https://sketchfab.com/3d-models/xbox-one-controller-free-97fb54c001f84a6896b6ce8eb7a1814d) by paxillop,
+[XBOX ELITE 2](https://sketchfab.com/3d-models/xbox-elite-2-8a9ef66d68be4fb9a1f320ce716a2017) by Vrah (Wee.Patt),
+[Xbox 360 Controller](https://sketchfab.com/3d-models/xbox-360-controller-08bb78e6d7344a5cbf339123bd138966) by Harpiart,
+[Nintendo Switch Pro Controller](https://sketchfab.com/3d-models/nintendo-switch-pro-controller-7b739b6bde5445e3ba4b861ed84fdfdf) by wdwadwadawfef4tr454feewdf,
+[Nintendo Switch Console](https://sketchfab.com/3d-models/nintendo-switch-console-433f1c9eb2a14c9da8c5835e4f35714e) by eltayerkebulan and
+[Nintendo GameCube Controller](https://sketchfab.com/3d-models/nintendo-gamecube-controller-01d506e601b64668b82195e914af54f1) by Josevan Danusastra.
+Changed: turned and scaled, split into parts, letters, logos and pictures left out, some buttons replaced, made smaller. The
+controllers themselves are designs of Sony, Microsoft, Nintendo and Google, and Keyrondo has nothing to do with them.
+
+## Building
+
+C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake and Ninja in `D:\EGBuildTools`:
+
+```
+powershell -ExecutionPolicy Bypass -File build.ps1 -Test
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 2.0.0 -Notes "What changed"
+```
+
+The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
+antivirus may ask about it the first time.
+
+```
+src/core     keys, expressions, the macro model, what every action is and does
+src/engine   hooks, sending input, timing, the interpreter, triggers, screen, windows
+src/auto     the Automation side: Office, browser, window elements, tables, PDF, scripts, recipes
+src/ui       EG Player's theme, pages, editors, accessibility
+tests        engine tests (fake output, nothing is really pressed), UI checks, egauto (Excel, Word, a browser and scripts
+             on files of its own) and egfilm, which makes the film
+tools        padconvert makes assets/pads out of the models in models/original
+```
+
+## Licence
+
+[GPL-3.0](LICENSE). Qt is used under the LGPL; the models of the controllers are under CC BY 4.0 (see *Credits*). Keyrondo has nothing
+to do with Microsoft, Razer, Sony, Nintendo or the other makers it mentions; their names belong to them.

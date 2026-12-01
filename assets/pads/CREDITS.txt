@@ -1,0 +1,28 @@
+3D models of controllers in Keyrondo
+
+These models are from sketchfab.com, under the licence Creative Commons Attribution 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+ps5.kpad, ps5edge.kpad       "PS5 Controller" by Taohid Animation
+                             https://sketchfab.com/3d-models/ps5-controller-b7bb9c5102a04cb0b1966c6d02bad7d6
+ps4.kpad                     "DualShoke 4" by YarikLegendary
+                             https://sketchfab.com/3d-models/dualshoke-4-fa268afa470744fabd87c478f88fc605
+ps3.kpad                     "Playstation 3 dualshock" by BayBird
+                             https://sketchfab.com/3d-models/playstation-3-dualshock-1608fc9924344b529d71a66f2560fcd3
+xboxone.kpad, xboxseries.kpad  "Xbox One Controller Free" by paxillop
+                             https://sketchfab.com/3d-models/xbox-one-controller-free-97fb54c001f84a6896b6ce8eb7a1814d
+xboxelite.kpad               "XBOX ELITE 2" by Vrah (Wee.Patt)
+                             https://sketchfab.com/3d-models/xbox-elite-2-8a9ef66d68be4fb9a1f320ce716a2017
+xbox360.kpad                 "Xbox 360 Controller" by Harpiart
+                             https://sketchfab.com/3d-models/xbox-360-controller-08bb78e6d7344a5cbf339123bd138966
+switchpro.kpad               "Nintendo Switch Pro Controller" by wdwadwadawfef4tr454feewdf
+                             https://sketchfab.com/3d-models/nintendo-switch-pro-controller-7b739b6bde5445e3ba4b861ed84fdfdf
+joyconl.kpad, joyconr.kpad   "Nintendo Switch Console" by eltayerkebulan
+                             https://sketchfab.com/3d-models/nintendo-switch-console-433f1c9eb2a14c9da8c5835e4f35714e
+gamecube.kpad, gamecubeswitch.kpad  "Nintendo GameCube Controller" by Josevan Danusastra
+                             https://sketchfab.com/3d-models/nintendo-gamecube-controller-01d506e601b64668b82195e914af54f1
+
+Changed for Keyrondo: turned and scaled, split into buttons, sticks and triggers, letters, logos and pictures left out,
+some buttons replaced, made smaller, and put into Keyrondo's own file format.
+
+The controllers themselves are designs of Sony, Microsoft and Nintendo. Keyrondo has nothing to do with these companies.

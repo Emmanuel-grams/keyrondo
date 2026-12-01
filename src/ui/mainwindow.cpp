@@ -1,0 +1,907 @@
+#include "ui/mainwindow.h"
+
+#include <QApplication>
+#include <QCloseEvent>
+#include <QDateTime>
+#include <QProcess>
+#include <QScreen>
+#include <QScrollArea>
+#include <QLocale>
+#include <QDir>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QSettings>
+#include <QShortcut>
+#include <QStatusBar>
+#include <QVBoxLayout>
+
+#include "core/defs.h"
+#include "engine/winutil.h"
+#include "ui/access.h"
+#include "ui/credits.h"
+#include "ui/custom.h"
+#include "ui/games.h"
+#include "ui/gamespeed.h"
+#include "ui/speed.h"
+#include "ui/theme.h"
+#include "version.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <shellapi.h>
+#include <wtsapi32.h>
+
+static QSettings uiSettings(Library *lib) { return QSettings(lib->dir() + QStringLiteral("/window.ini"), QSettings::IniFormat); }
+
+MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_e(engine), m_ctx{lib, engine, {}, nullptr, {}, nullptr, nullptr}, m_autoCtx{lib, engine, {}, nullptr, QStringLiteral("auto"), nullptr, nullptr}, m_rec(engine), m_hud(engine, &m_rec), m_gameTest(engine), m_frameHud(engine) {
+    setWindowTitle(QStringLiteral("Keyrondo") + (Win::selfElevated() ? QStringLiteral(" (administrator)") : QString()));
+    resize(1440, 900);
+    setAcceptDrops(true);
+    m_macros = new MacroPage(&m_ctx, &m_hud);
+    m_bind = new BindPage(&m_ctx);
+    m_text = new TextPage(&m_ctx);
+    m_tools = new ToolsPage(&m_ctx);
+    m_devices = new DevicesPage(&m_ctx);
+    m_activity = new ActivityPage(&m_ctx);
+    m_flows = new MacroPage(&m_autoCtx, &m_hud, QStringLiteral("auto"));
+    m_recipes = new RecipePage(&m_autoCtx);
+    m_scripts = new ScriptPage(&m_autoCtx);
+    m_data = new DataPage(&m_autoCtx);
+    m_runsPage = new RunsPage(&m_autoCtx);
+    m_progress = new ProgressBox(engine);
+    m_undo.addStack(m_macros->doc()->undo());
+    m_undo.addStack(m_flows->doc()->undo());
+    m_undo.setActiveStack(m_macros->doc()->undo());
+    for (MacroPage *p : {m_macros, m_flows}) connect(p, &MacroPage::openOther, this, &MainWindow::openMacro);
+    connect(m_flows, &MacroPage::wantRecipes, this, [this] { setPage(QStringLiteral("recipes")); });
+    connect(m_flows, &MacroPage::wantRuns, this, [this](const QString &id) {
+        setPage(QStringLiteral("runs"));
+        m_runsPage->showFlow(id);
+    });
+    connect(m_recipes, &RecipePage::openFlow, this, &MainWindow::openMacro);
+    connect(m_scripts, &ScriptPage::openFlow, this, &MainWindow::openMacro);
+    connect(m_runsPage, &RunsPage::openFlow, this, &MainWindow::openMacro);
+    m_quick = new QuickRun(engine);
+
+    m_tabs = new QTabBar;
+    m_tabs->setObjectName(QStringLiteral("pageTabs"));
+    m_tabs->setDrawBase(false);
+    m_tabs->setExpanding(false);
+    m_tabs->setFocusPolicy(Qt::TabFocus);
+    m_tabs->setAccessibleName(QStringLiteral("Pages"));
+    m_tabs->setIconSize(QSize(15, 15));
+    m_tabs->setMinimumHeight(31);
+    m_pages = new QStackedWidget;
+    const struct {
+        const char *icon, *name, *tip;
+        QWidget *w;
+    } pages[] = {{"bolt", "Macros", "Record, edit and play (Ctrl+1)", m_macros}, {"keyboard", "Bindings", "What each key does, per program (Ctrl+2)", m_bind}, {"text", "Text", "Abbreviations that turn into text (Ctrl+3)", m_text},
+                 {"tools", "Tools", "Auto clicker, pointer details, key tester (Ctrl+4)", m_tools}, {"activity", "Activity", "What's running, triggers, variables, log (Ctrl+5)", m_activity}, {"game", "Devices", "What's connected; checks of keyboard, mouse and controllers (Ctrl+6)", m_devices},
+                 {"branch", "Flows", "Automations across programs: build, check and run them", m_flows}, {"library", "Recipes", "Finished flows to start from", m_recipes}, {"terminal", "Scripts", "AutoHotkey, PowerShell, Python and more", m_scripts},
+                 {"variable", "Data", "Variables, passwords and work lists", m_data}, {"history", "Runs", "What ran, how long it took, what went wrong", m_runsPage}};
+    int n = 0;
+    for (const auto &p : pages) {
+        m_tabs->addTab(Theme::icon(QString::fromLatin1(p.icon)), QString::fromLatin1(p.name));
+        m_tabs->setTabData(n, n);
+        m_tabs->setTabToolTip(n, QString::fromLatin1(p.tip));
+        m_pages->addWidget(p.w);
+        ++n;
+    }
+    for (int k = 0; k < 9; ++k) {  // the tabs that are there, from left to right
+        auto *sc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(k + 1)), this);
+        connect(sc, &QShortcut::activated, this, [this, k] {
+            int seen = 0;
+            for (int t = 0; t < m_tabs->count(); ++t)
+                if (m_tabs->isTabVisible(t) && seen++ == k) m_tabs->setCurrentIndex(t);
+        });
+    }
+    connect(m_tabs, &QTabBar::currentChanged, this, [this](int i) {
+        // the selected tab's icon is the orange one
+        for (int k = 0; k < m_tabs->count(); ++k) m_tabs->setTabIcon(k, Theme::icon(Custom::pageIcon(keyAt(k)), 16, k == i ? Theme::ACCENT : Theme::TEXT_DIM));
+        const int page = pageAt(i);
+        m_last[m_auto] = page;
+        m_pages->setCurrentIndex(page);
+        if (page == 8) m_scripts->refresh();
+        if (page == 1) m_bind->refresh();
+        if (page == 2) m_text->refresh();
+        showTabs();
+    });
+    auto *central = new QWidget;
+    auto *cl = new QVBoxLayout(central);
+    cl->setContentsMargins(0, 0, 0, 0);
+    cl->setSpacing(0);
+    auto *top = new QWidget;
+    top->setObjectName(QStringLiteral("topRow"));
+    top->setAttribute(Qt::WA_StyledBackground);
+    auto *tl = new QHBoxLayout(top);
+    tl->setContentsMargins(8, 3, 4, 1);
+    tl->setSpacing(10);
+    auto *sw = new QFrame;
+    sw->setObjectName(QStringLiteral("sideSwitch"));
+    auto *swl = new QHBoxLayout(sw);
+    swl->setContentsMargins(2, 2, 2, 2);
+    swl->setSpacing(2);
+    m_gameBtn = new QPushButton(QStringLiteral("Gaming"));
+    m_autoBtn = new QPushButton(QStringLiteral("Automation"));
+    m_gameBtn->setToolTip(QStringLiteral("Macros, key bindings, controllers (Alt+1)"));
+    m_autoBtn->setToolTip(QStringLiteral("Flows across programs, scripts, recipes (Alt+2)"));
+    for (auto *b : {m_gameBtn, m_autoBtn}) {
+        b->setObjectName(QStringLiteral("sideButton"));
+        b->setCheckable(true);
+        b->setAutoExclusive(true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::TabFocus);
+        swl->addWidget(b);
+    }
+    m_gameBtn->setChecked(true);
+    connect(m_gameBtn, &QPushButton::clicked, this, [this] { setSide(false); });
+    connect(m_autoBtn, &QPushButton::clicked, this, [this] { setSide(true); });
+    tl->addWidget(sw, 0, Qt::AlignVCenter);
+    tl->addWidget(m_tabs, 1);
+    cl->addWidget(top);
+    const QSize room = screen()->availableGeometry().size();
+    if (room.width() < 1300 || room.height() < 640) {  // everything bigger, or a small screen: what doesn't fit can be scrolled to
+        auto *area = new QScrollArea;
+        area->setFrameShape(QFrame::NoFrame);
+        area->setWidgetResizable(true);
+        area->setWidget(m_pages);
+        area->setFocusPolicy(Qt::NoFocus);
+        cl->addWidget(area, 1);
+        resize(room - QSize(40, 60));
+    } else cl->addWidget(m_pages, 1);
+    setCentralWidget(central);
+    emit m_tabs->currentChanged(0);
+    for (const auto &k : {std::pair<const char *, bool>{"Alt+1", false}, std::pair<const char *, bool>{"Alt+2", true}}) {
+        auto *sc = new QShortcut(QKeySequence(QString::fromLatin1(k.first)), this);
+        connect(sc, &QShortcut::activated, this, [this, k] { setSide(k.second); });
+    }
+
+    // ---- status bar
+    auto flat = [this](const QString &tip) {
+        auto *b = new QToolButton;
+        b->setFocusPolicy(Qt::TabFocus);
+        b->setAccessibleDescription(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip(tip);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        statusBar()->addPermanentWidget(b);
+        return b;
+    };
+    m_front = Theme::dim({});
+    m_stateBtn = flat(QStringLiteral("Turn hotkeys, bindings and text snippets on or off"));
+    m_runBtn = flat(QStringLiteral("Stop every macro"));
+    m_profileBtn = flat(QStringLiteral("Profile"));
+    statusBar()->addPermanentWidget(m_front);
+    m_version = flat(QStringLiteral("Updates"));
+    statusBar()->setSizeGripEnabled(false);
+    connect(m_stateBtn, &QToolButton::clicked, this, [this] {
+        if (m_e->blocked()) showGames();
+        else m_e->setSuspended(!m_e->suspended());
+    });
+    connect(m_runBtn, &QToolButton::clicked, m_e, &Engine::stopAll);
+    connect(m_profileBtn, &QToolButton::clicked, this, [this] {
+        QMenu menu;
+        menu.addAction(QStringLiteral("Automatic"), this, [this] { m_e->forceProfile({}); })->setEnabled(!m_e->forcedProfile().isEmpty());
+        menu.addSeparator();
+        for (const Profile &p : std::as_const(m_lib->profiles)) {
+            QAction *a = menu.addAction(p.name, this, [this, id = p.id] { m_e->forceProfile(id); });
+            a->setCheckable(true);
+            a->setChecked(p.id == m_e->profileId());
+        }
+        menu.exec(m_profileBtn->mapToGlobal(QPoint(0, -menu.sizeHint().height())));
+    });
+
+    buildMenus();
+    if (tray) buildTray();
+
+    // ---- engine
+    connect(m_macros, &MacroPage::status, this, [this](const QString &s) { statusBar()->showMessage(s, 7000); });
+    connect(m_e, &Engine::stateChanged, this, &MainWindow::state, Qt::QueuedConnection);
+    const auto nameOf = [this](const QString &id) {
+        const Macro *m = m_lib->macro(id);
+        return m ? m->name : id == QLatin1String("clicker") ? QStringLiteral("Auto clicker") : QString();
+    };
+    connect(m_e, &Engine::runStarted, this, [this, nameOf](quint64, const QString &id) {
+        state();
+        const QString n = nameOf(id);
+        if (!n.isEmpty()) say(m_lib->setting(QStringLiteral("accRuns")).toBool() ? QStringLiteral("%1 started").arg(n) : QString(), 1200, Start);
+    }, Qt::QueuedConnection);
+    connect(m_e, &Engine::runEnded, this, [this, nameOf](quint64, const QString &id, const QString &err) {
+        state();
+        const QString n = nameOf(id);
+        if (!err.isEmpty()) say(m_lib->setting(QStringLiteral("errorOsd"), true).toBool() ? QStringLiteral("%1: %2").arg(n.isEmpty() ? QStringLiteral("Macro") : n, err) : QString(), 4000, Fail);
+        else if (!n.isEmpty()) say(m_lib->setting(QStringLiteral("accRuns")).toBool() ? QStringLiteral("%1 ended").arg(n) : QString(), 1200, End);
+    }, Qt::QueuedConnection);
+    connect(&m_rec, &Recorder::changed, this, [this, was = false]() mutable {
+        if (was != m_rec.active()) cue(m_rec.active() ? 880 : 440, 90);
+        was = m_rec.active();
+    });
+    connect(m_e, &Engine::showRequested, this, &MainWindow::show_, Qt::QueuedConnection);
+    connect(m_e, &Engine::gameBlocked, this, [this](const QString &game, bool atStart) {
+        if (m_hud.busy()) m_hud.cancel();
+        // not when Keyrondo was started during a game: then someone wants to see it
+        if (!atStart && m_lib->setting(QStringLiteral("blockQuit")).toBool()) return quit();
+        say(QStringLiteral("%1 is running: macros are off").arg(game), 2500);
+    }, Qt::QueuedConnection);
+    connect(m_e, &Engine::gameOver, this, [this] { say(QStringLiteral("Macros are on again"), 1800); }, Qt::QueuedConnection);
+    connect(m_lib, &Library::changed, this, [this] { m_gamesAct->setChecked(m_lib->blockGames()); });
+    connect(m_e, &Engine::asked, this, [this](const std::shared_ptr<AskRequest> &r) { answer(r, isVisible() ? this : nullptr); }, Qt::QueuedConnection);
+    connect(m_e, &Engine::recordHotkey, this, [this] {
+        if (m_hud.busy()) m_hud.stop();
+        else m_macros->recordNew();
+    }, Qt::QueuedConnection);
+    connect(m_e, &Engine::quickRunHotkey, this, [this] { m_quick->isVisible() ? m_quick->hide() : m_quick->open(); }, Qt::QueuedConnection);
+    connect(m_e, &Engine::foregroundChanged, this, [this](const QString &exe, const QString &) {
+        const Win::Hwnd h = Win::active();
+        if (Win::info(h).pid != quint32(QCoreApplication::applicationPid())) {
+            m_macros->setLastWindow(h);
+            m_flows->setLastWindow(h);
+            m_frontExe = exe;
+            checkElevation(exe);
+        }
+    });
+    connect(m_lib, &Library::saveFailed, this, [this](const QString &why) { QMessageBox::warning(this, QStringLiteral("Keyrondo"), QStringLiteral("Your macros couldn't be saved: %1").arg(why)); });
+
+    connect(m_e, &Engine::wantMeasure, this, &MainWindow::maybeMeasure, Qt::QueuedConnection);
+    connect(m_e, &Engine::wantSpeedDialog, this, [this] { showSpeed(false); }, Qt::QueuedConnection);
+    connect(m_e, &Engine::wantGameSpeeds, this, &MainWindow::showGameSpeeds);
+    connect(m_e, &Engine::framesMissed, this, [this](int missed, int frozen) {  // where the display is off, at least this
+        if (m_lib->setting(QStringLiteral("liveHud"), QStringLiteral("macro")).toString() == QLatin1String("off")) return;
+        say(missed > 0 ? QStringLiteral("%1 frames missed%2").arg(missed).arg(frozen > 0 ? QStringLiteral(", the game stood still") : QString()) : QStringLiteral("The game stood still"), 2500);
+    }, Qt::QueuedConnection);
+    connect(m_e, &Engine::scanHotkey, this, &MainWindow::scanFront, Qt::QueuedConnection);
+    connect(&m_gameTest, &GameTest::said, this, [this](const QString &t, int ms) { say(t, ms); }, Qt::QueuedConnection);
+    connect(&m_gameTest, &GameTest::hush, &m_osd, &QWidget::hide, Qt::QueuedConnection);
+    connect(&m_gameTest, &GameTest::finished, this, [this](const GameSpeed &g, const QString &err, const QString &note) {
+        if (err.isEmpty()) {
+            m_lib->putGameSpeed(g);
+            m_e->rebuild();
+        }
+        say(err.isEmpty() ? QStringLiteral("%1: %2").arg(g.name, gameFoundText(g)) : err, 4500);
+        m_e->log(QStringLiteral("info"), err.isEmpty() ? QStringLiteral("%1: %2 (%3)").arg(g.name, gameFoundText(g), note) + (g.limits() ? QStringLiteral(". A key is down for at least %1 ms and up for %2 ms").arg(g.hold / 1000.0).arg(g.gap / 1000.0) : QString()) : QStringLiteral("Scan of a game: ") + err, nullptr);
+    }, Qt::QueuedConnection);
+    connect(m_e, &Engine::wantRestart, this, &MainWindow::restart, Qt::QueuedConnection);
+    updateBadge();
+    connect(&m_updater, &Updater::checked, this, [this](const UpdateInfo &i, const QString &err) {  // quiet: only good news
+        if (!err.isEmpty()) return;
+        m_lib->setSetting(QStringLiteral("updateLast"), double(QDateTime::currentSecsSinceEpoch()));
+        m_update = i.newer() ? i : UpdateInfo();
+        updateBadge();
+        if (i.newer() && m_tray && !isVisible() && m_lib->setting(QStringLiteral("updateTold")).toString() != i.version) {
+            m_lib->setSetting(QStringLiteral("updateTold"), i.version);
+            m_tray->showMessage(QStringLiteral("Keyrondo %1 is available").arg(i.version), QStringLiteral("Open Keyrondo to install it."), Theme::appIcon());
+        }
+    });
+    if (tray) {
+        QTimer::singleShot(4000, this, &MainWindow::autoCheck);
+        m_updateTimer.setInterval(3600 * 1000);
+        connect(&m_updateTimer, &QTimer::timeout, this, &MainWindow::autoCheck);
+        m_updateTimer.start();
+    }
+    // Windows is shutting down, or the installer of an update wants the program closed: don't hide in the tray then
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this] {
+        m_quitting = true;
+        m_lib->save();
+        QTimer::singleShot(30000, this, [this] { m_quitting = false; });  // still here: it was called off
+    }, Qt::DirectConnection);
+
+    QSettings s = uiSettings(lib);
+    restoreGeometry(s.value(QStringLiteral("geometry")).toByteArray());
+    m_macros->restoreUi(s);
+    m_flows->restoreUi(s);
+    m_timelineAct->setChecked(m_macros->timelineVisible());
+    connect(m_lib, &Library::changed, this, &MainWindow::applyCustom);
+    applyCustom();
+    const QString start = m_lib->setting(QStringLiteral("custStart")).toString();
+    const int first = int(Custom::allPages().indexOf(start == QLatin1String("last") ? s.value(QStringLiteral("page")).toString() : start));
+    if (first > 0) setPage(first);
+    const QString only = m_lib->setting(QStringLiteral("custSides")).toString();
+    if (only == QLatin1String("auto") || (only != QLatin1String("game") && first <= 0 && start == QLatin1String("last") && s.value(QStringLiteral("auto")).toBool())) setSide(true);
+    if (only == QLatin1String("game")) setSide(false);
+    if (Win::info(Win::active()).pid != quint32(QCoreApplication::applicationPid())) m_macros->setLastWindow(Win::active());
+    state();
+}
+
+MainWindow::~MainWindow() {
+    delete m_quick;
+    delete m_progress;
+}
+
+QString MainWindow::keyAt(int tab) const { return Custom::allPages().value(pageAt(tab)); }
+
+// Those of this side that are wanted. One that isn't is only there while it's looked at.
+void MainWindow::showTabs() {
+    const QStringList shown = Custom::pages(m_lib);
+    const QString other = m_auto ? QStringLiteral("game") : QStringLiteral("auto");
+    for (int k = 0; k < m_tabs->count(); ++k) {
+        const QString key = keyAt(k);
+        m_tabs->setTabVisible(k, k == m_tabs->currentIndex() || (shown.contains(key) && Custom::pageSide(key) != other));
+    }
+    if (m_tabs->count()) m_tabs->setTabText(0, m_tabs->tabText(0));  // the bar is laid out anew: hidden tabs leave gaps otherwise
+}
+
+// As it's wanted; on the Automation side, what both have comes after what is its own.
+void MainWindow::orderTabs() {
+    QStringList order = Custom::pages(m_lib);
+    for (const QString &k : Custom::allPages())
+        if (!order.contains(k)) order << k;
+    if (m_auto) std::stable_sort(order.begin(), order.end(), [](const QString &a, const QString &b) { return (Custom::pageSide(a) == QLatin1String("auto")) > (Custom::pageSide(b) == QLatin1String("auto")); });
+    const QSignalBlocker b(m_tabs);  // the same page stays in front
+    for (int to = 0; to < order.size(); ++to)
+        for (int k = to; k < m_tabs->count(); ++k)
+            if (keyAt(k) == order[to] && k != to) {
+                m_tabs->moveTab(k, to);
+                break;
+            }
+}
+
+void MainWindow::setSide(bool automation) {
+    const QString only = m_lib->setting(QStringLiteral("custSides")).toString();
+    if (only == QLatin1String("auto")) automation = true;
+    if (only == QLatin1String("game")) automation = false;
+    (automation ? m_autoBtn : m_gameBtn)->setChecked(true);
+    if (automation == m_auto) return;
+    m_auto = automation;
+    m_undo.setActiveStack(cur()->doc()->undo());
+    if (m_macroMenu) m_macroMenu->setTitle(m_auto ? QStringLiteral("F&low") : QStringLiteral("&Macro"));
+    if (m_timelineAct) {
+        m_timelineAct->setText(m_auto ? QStringLiteral("Variables and messages below") : QStringLiteral("Timeline"));
+        m_timelineAct->setChecked(cur()->timelineVisible());
+    }
+    const QString have = keyAt(m_tabs->currentIndex()), other = m_auto ? QStringLiteral("game") : QStringLiteral("auto");
+    orderTabs();
+    if (Custom::pageSide(have) == other) setPage(m_last[m_auto]);
+    showTabs();
+}
+
+void MainWindow::openMacro(const QString &id) {
+    const Macro *m = m_lib->macro(id);
+    if (!m) return;
+    setPage(m->flow() ? QStringLiteral("flows") : QStringLiteral("macros"));
+    (m->flow() ? m_flows : m_macros)->open(id);
+}
+
+void MainWindow::setPage(const QString &key) { setPage(int(Custom::allPages().indexOf(key))); }
+
+QAction *MainWindow::act(QMenu *m, const QString &text, const QKeySequence &key, const std::function<void()> &fn, bool checkable) {
+    auto *a = new QAction(text, this);
+    a->setShortcut(key);
+    a->setCheckable(checkable);
+    connect(a, &QAction::triggered, this, fn);
+    m->addAction(a);
+    return a;
+}
+
+void MainWindow::buildMenus() {
+    auto seq = [](const char *s) { return QKeySequence(QString::fromLatin1(s)); };
+    auto onMacros = [this](const std::function<void()> &fn) {
+        return [this, fn] {
+            setPage(m_auto ? QStringLiteral("flows") : QStringLiteral("macros"));
+            fn();
+        };
+    };
+    QMenu *f = menuBar()->addMenu(QStringLiteral("&File"));
+    act(f, QStringLiteral("New macro or flow"), seq("Ctrl+N"), onMacros([this] { cur()->newMacro(); }));
+    act(f, QStringLiteral("Record a new macro"), seq("Ctrl+Shift+R"), onMacros([this] { cur()->recordNew(); }));
+    f->addSeparator();
+    act(f, QStringLiteral("Import… (Keyrondo, Razer Synapse)"), seq("Ctrl+O"), onMacros([this] { cur()->importFiles(); }));
+    act(f, QStringLiteral("Export…"), seq("Ctrl+Shift+E"), onMacros([this] { cur()->exportMacros(); }));
+    act(f, QStringLiteral("Export as AutoHotkey script…"), {}, onMacros([this] { cur()->exportAhk(); }));
+    act(f, QStringLiteral("Make a desktop shortcut"), {}, onMacros([this] { cur()->makeShortcut(); }));
+    act(f, QStringLiteral("Earlier versions…"), {}, onMacros([this] { cur()->restoreVersion(); }));
+    act(f, QStringLiteral("Write documentation…"), {}, onMacros([this] { cur()->exportDocument(); }));
+    f->addSeparator();
+    act(f, QStringLiteral("Settings…"), seq("Ctrl+,"), [this] { SettingsDialog(&m_ctx, this).exec(); });
+    act(f, QStringLiteral("Customise…"), seq("Ctrl+K"), [this] { showCustom(); });
+    act(f, QStringLiteral("Accessibility…"), seq("Ctrl+U"), [this] { showAccess(); });
+    if (!Win::selfElevated())
+        act(f, QStringLiteral("Restart as administrator"), {}, [this] {
+            m_lib->save();
+            const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+            const QString d = qApp->property("dataArg").toString(), args = QStringLiteral("--replace") + (d.isEmpty() ? QString() : QStringLiteral(" --data \"%1\"").arg(d));
+            if (reinterpret_cast<qintptr>(ShellExecuteW(nullptr, L"runas", reinterpret_cast<const wchar_t *>(exe.utf16()), reinterpret_cast<const wchar_t *>(args.utf16()), nullptr, SW_SHOWNORMAL)) > 32) quit();
+        });
+    f->addSeparator();
+    act(f, QStringLiteral("Quit"), seq("Ctrl+Q"), [this] { quit(); });
+
+    QMenu *e = menuBar()->addMenu(QStringLiteral("&Edit"));
+    auto *undo = m_undo.createUndoAction(this, QStringLiteral("Undo"));
+    undo->setShortcut(QKeySequence::Undo);
+    auto *redo = m_undo.createRedoAction(this, QStringLiteral("Redo"));
+    redo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
+    e->addAction(undo);
+    e->addAction(redo);
+    e->addSeparator();
+    act(e, QStringLiteral("Insert action…"), seq("Ctrl+I"), onMacros([this] { cur()->showInsert(); }));
+    act(e, QStringLiteral("Duplicate actions"), seq("Ctrl+D"), [this] {
+        auto *l = cur()->list();
+        const auto r = l->rows();
+        Actions a;
+        for (const int i : r) {
+            Action x = l->doc()->actions()[i];
+            x.uid = Action::nextUid();
+            a.append(x);
+        }
+        if (!a.isEmpty()) l->doc()->insert(r.last() + 1, a, QStringLiteral("Duplicate"));
+    });
+    act(e, QStringLiteral("Turn actions on / off"), seq("Ctrl+/"), [this] { cur()->doc()->toggle(cur()->list()->rows()); });
+    e->addSeparator();
+    act(e, QStringLiteral("Find macro"), seq("Ctrl+F"), onMacros([this] { cur()->focusSearch(); }));
+    act(e, QStringLiteral("Rename, triggers, playback"), seq("F2"), onMacros([this] { cur()->inspector()->showMacro(); }));
+    act(e, QStringLiteral("Duplicate macro"), {}, onMacros([this] { cur()->duplicate(); }));
+    act(e, QStringLiteral("Delete macro…"), {}, onMacros([this] { cur()->removeMacro(); }));
+
+    QMenu *m = m_macroMenu = menuBar()->addMenu(QStringLiteral("&Macro"));
+    act(m, QStringLiteral("Play"), seq("F5"), onMacros([this] { cur()->play(); }));
+    act(m, QStringLiteral("Pause / go on"), seq("F6"), onMacros([this] { cur()->pause(); }));
+    act(m, QStringLiteral("Stop"), seq("Shift+F5"), onMacros([this] { cur()->stop(); }));
+    act(m, QStringLiteral("Run one action"), seq("F10"), onMacros([this] { cur()->stepOnce(); }));
+    act(m, QStringLiteral("Play from the selected action"), seq("Ctrl+F5"), onMacros([this] {
+        const auto r = cur()->list()->rows();
+        cur()->play(r.isEmpty() ? 0 : r.first());
+    }));
+    act(m, QStringLiteral("Breakpoint"), seq("F9"), [this] {
+        Actions a = cur()->doc()->actions();
+        for (const int i : cur()->list()->rows()) a[i].bp = !a[i].bp;
+        cur()->doc()->apply(QStringLiteral("Breakpoint"), a);
+    });
+    m->addSeparator();
+    act(m, QStringLiteral("Record into this macro"), seq("Ctrl+R"), onMacros([this] { cur()->record(); }));
+    act(m, QStringLiteral("Recording options…"), {}, [this] { cur()->recordOptions(); });
+    m->addSeparator();
+    act(m, QStringLiteral("Stop every macro"), seq("Ctrl+Shift+."), [this] { m_e->stopAll(); });
+    m_suspendAct = act(m, QStringLiteral("Hotkeys, bindings and snippets off"), {}, [this] { m_e->setSuspended(!m_e->suspended()); }, true);
+    m->addSeparator();
+    m_gamesAct = act(m, QStringLiteral("Macros off in blocked games"), {}, [this] { m_lib->setSetting(QStringLiteral("blockGames"), m_gamesAct->isChecked()); }, true);
+    m_gamesAct->setChecked(m_lib->blockGames());
+    act(m, QStringLiteral("Blocked games…"), seq("Ctrl+B"), [this] { showGames(); });
+    m->addSeparator();
+    act(m, QStringLiteral("Speed of this PC…"), {}, [this] { showSpeed(false); });
+    act(m, QStringLiteral("Speed of games…"), seq("Ctrl+G"), [this] { showGameSpeeds(); });
+
+    QMenu *v = menuBar()->addMenu(QStringLiteral("&View"));
+    act(v, QStringLiteral("Gaming\tAlt+1"), {}, [this] { setSide(false); });
+    act(v, QStringLiteral("Automation\tAlt+2"), {}, [this] { setSide(true); });
+    v->addSeparator();
+    for (const QString &k : Custom::allPages()) {
+        if (k == QLatin1String("flows")) v->addSeparator();
+        act(v, Custom::pageName(k), {}, [this, k] { setPage(k); });
+    }
+    v->addSeparator();
+    m_timelineAct = act(v, QStringLiteral("Timeline"), seq("Ctrl+T"), [this] { cur()->setTimelineVisible(m_timelineAct->isChecked()); }, true);
+    act(v, QStringLiteral("Show the whole macro in the timeline"), {}, [this] { cur()->timeline()->fit(); });
+    v->addSeparator();
+    act(v, QStringLiteral("Keyboard and mouse check"), {}, [this] {
+        setPage(5);
+        m_devices->show(1);
+    });
+    act(v, QStringLiteral("Controller check"), {}, [this] {
+        setPage(5);
+        m_devices->show(2);
+    });
+
+    QMenu *h = menuBar()->addMenu(QStringLiteral("&Help"));
+    act(h, QStringLiteral("Run a macro by name…"), {}, [this] { m_quick->open(); });
+    auto about = [this] {
+        QMessageBox::about(this, QStringLiteral("Keyrondo"), QStringLiteral("<b>Keyrondo %1</b><br>Macros for games, automation for everything else.<br><br>%2 actions, %3 triggers, %4 conditions.<br><br>Many online games forbid macros. Check the rules of a game before using one in it.<br><br>Free software under the GPL-3.0: <a href=\"https://github.com/Emmanuel-grams/keyrondo\">github.com/Emmanuel-grams/keyrondo</a>").arg(QStringLiteral(EG_VERSION)).arg(actionDefs().all().size() - 1).arg(triggerDefs().all().size()).arg(conditionDefs().all().size()));
+    };
+    act(h, QStringLiteral("Check for updates…"), {}, [this] { checkUpdates(); });
+    h->addSeparator();
+    act(h, QStringLiteral("Credits…"), {}, [this] { CreditsDialog(this).exec(); });
+    act(h, QStringLiteral("About Keyrondo"), {}, about);
+    connect(m_version, &QToolButton::clicked, this, [this] { checkUpdates(); });
+}
+
+void MainWindow::showSpeed(bool start) {
+    if (m_measuring) return;
+    m_measuring = true;
+    SpeedDialog d(&m_ctx, start, this);
+    d.exec();
+    m_measuring = false;
+    const SpeedProfile p = m_lib->speed();
+    if (start && p.valid()) say(QStringLiteral("This PC: up to %1 inputs/s").arg(QLocale(QLocale::English).toString(p.rate)), 3000);
+    if (start && !p.valid()) m_noMeasure = true;  // not again by itself today
+}
+
+void MainWindow::showGameSpeeds() {
+    if (m_gameSpeeds) return;
+    m_gameSpeeds = true;
+    GameSpeedDialog d(&m_ctx, &m_gameTest, QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this);
+    d.choose(m_frontExe);
+    d.exec();
+    m_gameSpeeds = false;
+}
+
+// The hotkey, pressed in a game.
+void MainWindow::scanFront() {
+    if (m_gameTest.running()) return m_gameTest.cancel();
+    GameScan s;
+    s.window = Win::active();
+    GameSpeedDialog::scanFrom(m_lib, Win::exeOf(s.window), &s);
+    m_gameTest.start(s);
+}
+
+// A macro was set to maximum speed, and this PC hasn't been measured yet.
+void MainWindow::maybeMeasure() {
+    if (m_measuring || m_noMeasure || !m_lib->autoCap() || m_e->blocked() || !m_e->runs().isEmpty() || !isActiveWindow() || !m_e->hook().working()) return;
+    const SpeedProfile p = m_lib->speed();
+    if (p.valid() && p.machine == SpeedProfile::thisMachine()) return;
+    showSpeed(true);
+}
+
+// ------------------------------------------------------------------------------------------------- updates
+void MainWindow::updateBadge() {
+    const bool up = !m_update.version.isEmpty();
+    m_version->setVisible(up || Custom::status(m_lib, QStringLiteral("version")));
+    m_version->setText(up ? QStringLiteral("↑ Update to %1").arg(m_update.version) : QStringLiteral("v" EG_VERSION "  ·  Check for updates"));
+    m_version->setStyleSheet(up ? QStringLiteral("color: %1; font-weight: 600;").arg(Theme::ACCENT.name()) : QString());
+}
+
+void MainWindow::checkUpdates(bool install) {
+    if (m_updateDialog) {
+        m_updateDialog->raise();
+        m_updateDialog->activateWindow();
+        return;
+    }
+    UpdateDialog::Hooks h;
+    h.prepare = [this] {
+        if (m_hud.busy()) m_hud.cancel();
+        const int n = int(m_e->runs().size());
+        if (n && QMessageBox::question(this, QStringLiteral("Update"), QStringLiteral("%1 running macros have to be stopped for the update. Go ahead?").arg(n)) != QMessageBox::Yes) return false;
+        m_lib->save();
+        return true;
+    };
+    h.updating = [this](bool on) {
+        m_updating = on;
+        if (on) {
+            m_e->stopAll();
+            m_lib->save();
+        }
+    };
+    h.finish = [this] { quit(); };
+    const bool hidden = !isVisible();
+    h.restart = [hidden] {
+        QStringList a;
+        if (hidden) a << QStringLiteral("/TRAY=1");
+        if (const QString d = qApp->property("dataArg").toString(); !d.isEmpty()) a << QStringLiteral("/DATA=") + QDir::toNativeSeparators(d);
+        return a;
+    };
+    m_updateDialog = new UpdateDialog(m_lib, h, isVisible() ? this : nullptr);
+    m_updateDialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(m_updateDialog, &UpdateDialog::found, this, [this](const UpdateInfo &i) {
+        m_update = i;
+        updateBadge();
+    });
+    if (install) m_updateDialog->installWhenFound();
+    m_updateDialog->show();
+}
+
+void MainWindow::autoCheck() {
+    if (!m_lib->setting(QStringLiteral("updateAuto"), true).toBool() || m_e->blocked() || m_updateDialog || m_updater.busy()) return;
+    // at the start, then once a day
+    static bool first = true;
+    const double last = m_lib->setting(QStringLiteral("updateLast"), 0).toDouble();
+    if (!first && double(QDateTime::currentSecsSinceEpoch()) - last < 24 * 3600) return;
+    first = false;
+    m_updater.check(updateSource(m_lib));
+}
+
+// ------------------------------------------------------------------------------------------ accessibility
+void MainWindow::showAccess() { AccessDialog(&m_ctx, this).exec(); }
+
+void MainWindow::restart() {
+    m_lib->save();
+    QStringList a{QStringLiteral("--replace")};
+    if (const QString d = qApp->property("dataArg").toString(); !d.isEmpty()) a << QStringLiteral("--data") << d;
+    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), a)) quit();
+}
+
+void MainWindow::cue(int hz, int ms) {
+    if (!m_lib->setting(QStringLiteral("accSounds")).toBool() || Clock::us() - m_cueAt < 150000) return;
+    m_cueAt = Clock::us();
+    std::thread([hz, ms] { Beep(DWORD(hz), DWORD(ms)); }).detach();
+}
+
+// Everything that's shown on the screen comes through here.
+void MainWindow::say(const QString &text, int ms, Cue c) {
+    if (c == Start || c == End) {  // a macro that starts over and over doesn't have to say so every time
+        if (Clock::us() - m_runSaid < 400000) return;
+        m_runSaid = Clock::us();
+    }
+    if (c != None) cue(c == Start ? 660 : c == End ? 520 : 220, c == Fail ? 220 : 60);
+    if (text.isEmpty()) return;
+    m_osd.setLook(m_lib->setting(QStringLiteral("accOsdSize")).toString(), m_lib->setting(QStringLiteral("accOsdPos")).toString(), m_lib->setting(QStringLiteral("accOsdTime"), 1).toDouble(), m_lib->setting(QStringLiteral("osdFace")).toString(), m_lib->setting(QStringLiteral("osdOpacity"), 94).toInt());
+    m_osd.showText(text, ms);
+    if (!m_lib->setting(QStringLiteral("accSpeak")).toBool()) return;
+    if (m_voice) *m_voice = true;
+    m_voice = std::make_shared<std::atomic<bool>>(false);
+    std::thread([text, stop = m_voice, rate = m_lib->setting(QStringLiteral("accSpeakRate")).toInt()] { Win::speak(text, rate, stop.get()); }).detach();
+}
+
+void MainWindow::showGames() {
+    GamesDialog d(&m_ctx, this);
+    d.exec();
+}
+
+void MainWindow::buildTray() {
+    m_tray = new QSystemTrayIcon(Theme::appIcon(), this);
+    m_trayMenu = new QMenu(this);
+    connect(m_trayMenu, &QMenu::aboutToShow, this, [this] {
+        m_trayMenu->clear();
+        m_trayMenu->addAction(QStringLiteral("Open Keyrondo"), this, &MainWindow::bringUp);
+        m_trayMenu->addSeparator();
+        QMenu *run = m_trayMenu->addMenu(QStringLiteral("Run"));
+        QVector<const Macro *> ms;
+        const QString sort = m_lib->setting(QStringLiteral("custTraySort")).toString();
+        for (const Macro &m : std::as_const(m_lib->macros))
+            if (sort != QLatin1String("only") || m.favourite) ms.append(&m);
+        std::sort(ms.begin(), ms.end(), [&](const Macro *a, const Macro *b) {
+            if (sort == QLatin1String("name") || sort == QLatin1String("only")) return a->name.compare(b->name, Qt::CaseInsensitive) < 0;
+            if (sort != QLatin1String("recent") && a->favourite != b->favourite) return a->favourite;
+            return a->lastRun > b->lastRun;
+        });
+        for (const Macro *m : ms.mid(0, qBound(1, m_lib->setting(QStringLiteral("custTrayRuns"), 20).toInt(), 100)))
+            run->addAction(m->name, this, [this, id = m->id] {
+                QTimer::singleShot(400, this, [this, id] {
+                    Engine::Opts o;
+                    o.source = QStringLiteral("notification area");
+                    m_e->startMacro(id, o);
+                });
+            });
+        run->setEnabled(!ms.isEmpty());
+        m_trayMenu->addAction(QStringLiteral("Record a new macro"), this, [this] { m_macros->recordNew(); });
+        m_trayMenu->addAction(QStringLiteral("Stop every macro"), m_e, &Engine::stopAll);
+        QAction *s = m_trayMenu->addAction(QStringLiteral("Hotkeys on"), this, [this] { m_e->setSuspended(!m_e->suspended()); });
+        s->setCheckable(true);
+        s->setChecked(!m_e->suspended() && !m_e->blocked());
+        s->setEnabled(!m_e->blocked());
+        if (m_e->blocked()) s->setText(QStringLiteral("Off: %1 is running").arg(m_e->blockedBy()));
+        QAction *g = m_trayMenu->addAction(QStringLiteral("Macros off in blocked games"), this, [this] { m_lib->setSetting(QStringLiteral("blockGames"), !m_lib->blockGames()); });
+        g->setCheckable(true);
+        g->setChecked(m_lib->blockGames());
+        QMenu *pr = m_trayMenu->addMenu(QStringLiteral("Profile"));
+        pr->addAction(QStringLiteral("Automatic"), this, [this] { m_e->forceProfile({}); });
+        for (const Profile &p : std::as_const(m_lib->profiles)) {
+            QAction *a = pr->addAction(p.name, this, [this, id = p.id] { m_e->forceProfile(id); });
+            a->setCheckable(true);
+            a->setChecked(p.id == m_e->profileId());
+        }
+        m_trayMenu->addSeparator();
+        if (!m_update.version.isEmpty()) m_trayMenu->addAction(QStringLiteral("Update to %1…").arg(m_update.version), this, [this] { checkUpdates(); });
+        m_trayMenu->addAction(QStringLiteral("Quit"), this, &MainWindow::quit);
+    });
+    m_trayMenu->addAction(QStringLiteral("Open Keyrondo"));
+    m_tray->setContextMenu(m_trayMenu);
+    connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
+        if (r == QSystemTrayIcon::DoubleClick) return bringUp();
+        if (r != QSystemTrayIcon::Trigger) return;
+        const QString what = m_lib->setting(QStringLiteral("custTray")).toString();
+        if (what == QLatin1String("hotkeys")) {
+            m_e->setSuspended(!m_e->suspended());
+            say(m_e->suspended() ? QStringLiteral("Hotkeys off") : QStringLiteral("Hotkeys on"), 1200);
+        } else if (what == QLatin1String("quick")) m_quick->open();
+        else if (what == QLatin1String("record")) m_macros->recordNew();
+        else if (what == QLatin1String("stop")) m_e->stopAll();
+        else bringUp();
+    });
+    m_tray->show();
+}
+
+void MainWindow::setPage(int i) {
+    if (i < 0) return;
+    const QString side = Custom::pageSide(Custom::allPages().value(i));
+    if (!side.isEmpty() && (side == QLatin1String("auto")) != m_auto) {
+        m_last[side == QLatin1String("auto")] = i;
+        setSide(!m_auto);
+        if (m_auto != (side == QLatin1String("auto"))) return;  // only one side is wanted
+    }
+    for (int k = 0; k < m_tabs->count(); ++k)
+        if (pageAt(k) == i) {
+            m_tabs->setTabVisible(k, true);
+            m_tabs->setCurrentIndex(k);
+            return;
+        }
+}
+
+void MainWindow::showCustom() { CustomDialog(&m_ctx, this).exec(); }
+
+// What can be shown another way, at once.
+void MainWindow::applyCustom() {
+    const QStringList shown = Custom::pages(m_lib);
+    QStringList off;
+    for (const QString &k : Custom::statusItems())
+        if (!Custom::status(m_lib, k)) off << k;
+    const bool top = m_lib->setting(QStringLiteral("custTop")).toBool();
+    const QString only = m_lib->setting(QStringLiteral("custSides")).toString();
+    const QString now = shown.join(QLatin1Char(',')) + QLatin1Char('|') + off.join(QLatin1Char(',')) + QLatin1Char('|') + only + QLatin1Char('|') + QString::number(top);
+    if (now == m_custom) return;
+    const bool topWas = m_custom.endsWith(QLatin1Char('1'));
+    m_custom = now;
+    orderTabs();
+    if (!only.isEmpty()) setSide(only == QLatin1String("auto"));
+    m_gameBtn->parentWidget()->setVisible(only.isEmpty());
+    emit m_tabs->currentChanged(m_tabs->currentIndex());
+    m_front->setVisible(Custom::status(m_lib, QStringLiteral("front")));
+    m_profileBtn->setVisible(Custom::status(m_lib, QStringLiteral("profile")));
+    m_stateBtn->setVisible(Custom::status(m_lib, QStringLiteral("state")));
+    updateBadge();
+    if (top != topWas && m_tray) SetWindowPos(reinterpret_cast<HWND>(winId()), top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    state();
+}
+
+void MainWindow::bringUp() {
+    isMinimized() ? showNormal() : show();
+    raise();
+    activateWindow();
+    Win::activate(Win::Hwnd(winId()));
+}
+
+void MainWindow::state() {
+    const bool off = m_e->suspended();
+    m_stateBtn->setIcon(Theme::icon(off ? QStringLiteral("pause") : QStringLiteral("check"), 14, off ? Theme::ERROR_ : Theme::tone(0x5f, 0xc4, 0x8a)));
+    m_stateBtn->setText(off ? QStringLiteral("Hotkeys off") : QStringLiteral("Hotkeys on"));
+    if (m_e->blocked()) {
+        m_stateBtn->setIcon(Theme::icon(QStringLiteral("game"), 14, Theme::ACCENT));
+        m_stateBtn->setText(QStringLiteral("Off: %1 is running").arg(m_e->blockedBy()));
+    }
+    m_stateBtn->setToolTip(m_e->blocked() ? QStringLiteral("It's one of the blocked games. Click to change the list") : QStringLiteral("Turn hotkeys, bindings and text snippets on or off"));
+    m_suspendAct->setChecked(off);
+    const int n = int(m_e->runs().size());
+    m_runBtn->setVisible(n > 0 && Custom::status(m_lib, QStringLiteral("running")));
+    m_runBtn->setIcon(Theme::icon(QStringLiteral("stop"), 13, Theme::PLAYHEAD));
+    m_runBtn->setText(QStringLiteral("%1 running").arg(n));
+    const QString layer = m_e->layer() ? QStringLiteral(" · ") + m_e->layerName() : QString();
+    m_profileBtn->setIcon(Theme::icon(QStringLiteral("profile"), 14, m_e->forcedProfile().isEmpty() ? Theme::TEXT_DIM : Theme::ACCENT));
+    m_profileBtn->setText(m_e->profileName() + layer);
+    if (m_tray) m_tray->setToolTip(QStringLiteral("Keyrondo\n%1 · %2").arg(m_e->blocked() ? QStringLiteral("off: %1 is running").arg(m_e->blockedBy()) : off ? QStringLiteral("hotkeys off") : QStringLiteral("hotkeys on"), m_e->profileName()));
+}
+
+void MainWindow::show_(const QJsonObject &r) {
+    const QString k = r.value("kind").toString();
+    if (k == QLatin1String("progress")) m_progress->say(r);
+    else if (k == QLatin1String("table")) {
+        auto *d = new TableDialog(r.value("title").toString(), Table::fromCsv(r.value("csv").toString(), QStringLiteral(","), true), isVisible() ? this : nullptr);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        d->show();
+    } else if (k == QLatin1String("osd")) say(r.value("text").toString(), int(r.value("ms").toDouble(2000)));
+    else if (k == QLatin1String("notify") && m_tray) m_tray->showMessage(r.value("title").toString(), r.value("text").toString(), Theme::appIcon());
+    else if (k == QLatin1String("said")) {
+        if (m_lib->setting(QStringLiteral("accShowSounds")).toBool()) m_osd.showText(QStringLiteral("“%1”").arg(r.value("text").toString()), 3000);
+    } else if (k == QLatin1String("sound")) {
+        const QString w = r.value("what").toString();
+        if (m_lib->setting(QStringLiteral("accShowSounds")).toBool())
+            m_osd.showText(QStringLiteral("♪  ") + (w == QLatin1String("file") ? QFileInfo(r.value("path").toString()).fileName() : w == QLatin1String("beep") ? QStringLiteral("Beep") : w == QLatin1String("error") ? QStringLiteral("Windows: error") : QStringLiteral("Windows: information")), 1500);
+        if (w == QLatin1String("beep")) {
+            const int hz = r.value("hz").toInt(800), ms = r.value("ms").toInt(150);
+            std::thread([hz, ms] { Beep(DWORD(hz), DWORD(ms)); }).detach();
+        } else if (w == QLatin1String("file")) PlaySoundW(reinterpret_cast<const wchar_t *>(r.value("path").toString().utf16()), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        else MessageBeep(w == QLatin1String("error") ? MB_ICONERROR : MB_ICONINFORMATION);
+    }
+}
+
+void MainWindow::checkElevation(const QString &exe) {
+    if (Win::selfElevated()) return;
+    const bool up = Win::elevated(Win::info(Win::active()).pid);
+    m_front->setText(up ? QStringLiteral("%1 runs as administrator: macros can't reach it").arg(exe) : exe);
+    m_front->setStyleSheet(up ? QStringLiteral("color: %1;").arg(Theme::ERROR_.name()) : QString());
+}
+
+void MainWindow::command(const QStringList &args) {
+    bool shown = false;
+    for (int i = 0; i < args.size(); ++i) {
+        const QString &a = args[i];
+        if ((a == QLatin1String("--run") || a == QLatin1String("--stop")) && i + 1 < args.size()) {
+            const QString id = args[++i];
+            const auto p = m_e->program(id);
+            shown = true;
+            if (!p) say(QStringLiteral("There is no macro “%1”").arg(id), 3000);
+            else if (a == QLatin1String("--stop")) m_e->stopMacro(p->macroId);
+            else {
+                Engine::Opts o;
+                o.source = QStringLiteral("command line");
+                m_e->startMacro(p->macroId, o);
+            }
+        } else if (a == QLatin1String("--check-updates") || a == QLatin1String("--update")) {
+            checkUpdates(a == QLatin1String("--update"));
+            shown = true;
+        } else if (a == QLatin1String("--stop-all")) m_e->stopAll(), shown = true;
+        else if (a == QLatin1String("--suspend")) m_e->setSuspended(true), shown = true;
+        else if (a == QLatin1String("--resume")) m_e->setSuspended(false), shown = true;
+        else if (a == QLatin1String("--record")) m_macros->recordNew(), shown = true;
+        else if (a == QLatin1String("--profile") && i + 1 < args.size()) {
+            const QString n = args[++i];
+            shown = true;
+            for (const Profile &p : std::as_const(m_lib->profiles))
+                if (p.name.compare(n, Qt::CaseInsensitive) == 0) {
+                    m_e->forceProfile(p.id);
+                    break;
+                }
+        } else if (a == QLatin1String("--measure")) {
+            shown = true;
+            QTimer::singleShot(0, this, [this] { showSpeed(true); });
+        } else if (a == QLatin1String("--scan-game")) {  // the one in front
+            shown = true;
+            scanFront();
+        } else if (a == QLatin1String("--quit")) {
+            quit();
+            return;
+        } else if (a == QLatin1String("--tray")) shown = true;
+        else if (!a.startsWith(QLatin1String("--")) && QFileInfo::exists(a)) {
+            bringUp();
+            take({a});
+            shown = true;
+        }
+    }
+    if (!shown) bringUp();
+}
+
+bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result) {
+    const MSG *m = static_cast<MSG *>(message);
+    if (m->message == WM_SETTINGCHANGE && m->wParam == SPI_SETSTICKYKEYS) m_e->rebuild();
+    return QMainWindow::nativeEvent(type, message, result);
+}
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    QSettings s = uiSettings(m_lib);
+    s.setValue(QStringLiteral("geometry"), saveGeometry());
+    s.setValue(QStringLiteral("page"), Custom::allPages().value(pageAt(m_tabs->currentIndex())));
+    s.setValue(QStringLiteral("auto"), m_auto);
+    m_macros->saveUi(s);
+    m_flows->saveUi(s);
+    if (!m_quitting && !m_updating && m_tray && m_lib->setting(QStringLiteral("closeToTray"), true).toBool()) {
+        e->ignore();
+        hide();
+        if (!m_lib->setting(QStringLiteral("toldTray")).toBool()) {
+            m_lib->setSetting(QStringLiteral("toldTray"), true);
+            m_tray->showMessage(QStringLiteral("Keyrondo is still running"), QStringLiteral("Its icon is in the notification area. Quit with File > Quit."), Theme::appIcon());
+        }
+        return;
+    }
+    e->accept();
+    m_quitting = true;
+    m_lib->save();
+    QCoreApplication::quit();
+}
+
+void MainWindow::quit() {
+    m_quitting = true;
+    if (m_hud.busy()) m_hud.cancel();
+    close();
+    QCoreApplication::quit();
+}
+
+void MainWindow::changeEvent(QEvent *e) {
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::ActivationChange && isActiveWindow()) QApplication::setWindowIcon(Theme::appIcon());
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
+    if (e->mimeData()->hasUrls()) e->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent *e) {
+    QStringList files;
+    for (const QUrl &u : e->mimeData()->urls())
+        if (u.isLocalFile()) files << u.toLocalFile();
+    if (!files.isEmpty()) take(files);
+}
+
+// Files that were dropped here or opened with Keyrondo: scripts go to the scripts, the rest to the macros and flows.
+void MainWindow::take(const QStringList &files) {
+    static const QStringList kinds{QStringLiteral("ahk"), QStringLiteral("ps1"), QStringLiteral("py"), QStringLiteral("cmd"), QStringLiteral("bat"), QStringLiteral("vbs"), QStringLiteral("js"), QStringLiteral("mjs")};
+    QStringList scripts, rest;
+    for (const QString &f : files) (kinds.contains(QFileInfo(f).suffix().toLower()) ? scripts : rest) << f;
+    if (!scripts.isEmpty()) {
+        setPage(QStringLiteral("scripts"));
+        m_scripts->importFiles(scripts);
+    }
+    if (!rest.isEmpty()) {
+        setPage(m_auto ? QStringLiteral("flows") : QStringLiteral("macros"));
+        cur()->importFiles(rest);
+    }
+}

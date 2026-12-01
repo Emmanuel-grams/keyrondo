@@ -1,0 +1,10 @@
+# Build output (build.ps1, release.ps1)
+build/
+dist/
+releases/
+.venv/
+__pycache__/
+# The models the controllers were made from: to be had from their authors (see Credits)
+models/original/
+# notes from choosing the name
+brand/

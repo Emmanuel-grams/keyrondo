@@ -1,0 +1,3 @@
+#pragma once
+#define EG_VERSION "@PROJECT_VERSION@"
+#define EG_UPDATE_SOURCE "@EG_UPDATE_SOURCE@"

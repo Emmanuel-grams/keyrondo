@@ -1,0 +1,737 @@
+{
+ "app": "Keyrondo",
+ "format": 1,
+ "macros": [
+  {
+   "id": "rapid",
+   "name": "Rapid fire",
+   "actions": [
+    {
+     "type": "mouse.click",
+     "p": {
+      "button": "LButton",
+      "at": "here",
+      "times": 1,
+      "gap": 60,
+      "hold": 15
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 60,
+      "max": 95
+     }
+    }
+   ],
+   "play": {
+    "mode": "toggle"
+   },
+   "note": "Press F8 to start clicking, F8 again to stop. The pause is a little different each time.",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "rapid0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "F8",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "combo",
+   "name": "Key combo",
+   "actions": [
+    {
+     "type": "key.down",
+     "p": {
+      "key": "LShift"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 40,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "W",
+      "hold": 120,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 60,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.down",
+     "p": {
+      "key": "W"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 90,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Space",
+      "hold": 45,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 70,
+      "max": 0
+     }
+    },
+    {
+     "type": "mouse.down",
+     "p": {
+      "button": "LButton"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 110,
+      "max": 0
+     }
+    },
+    {
+     "type": "mouse.up",
+     "p": {
+      "button": "LButton"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 50,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.up",
+     "p": {
+      "key": "W"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 30,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.up",
+     "p": {
+      "key": "LShift"
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "Overlapping keys. Drag the bars in the timeline to change the rhythm.",
+   "favourite": true,
+   "triggers": [
+    {
+     "id": "combo0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "XButton1",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "parts",
+   "name": "Press, hold, release",
+   "actions": [
+    {
+     "type": "flow.section",
+     "p": {
+      "role": "press"
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "E",
+      "hold": 30,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "flow.section",
+     "p": {
+      "role": "hold"
+     }
+    },
+    {
+     "type": "mouse.click",
+     "p": {
+      "button": "LButton",
+      "at": "here",
+      "times": 1,
+      "gap": 60,
+      "hold": 20
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 120,
+      "max": 0
+     }
+    },
+    {
+     "type": "flow.section",
+     "p": {
+      "role": "release"
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Q",
+      "hold": 30,
+      "times": 1,
+      "gap": 50
+     }
+    }
+   ],
+   "play": {
+    "mode": "sequence"
+   },
+   "note": "Three parts: when the key goes down, while it's held, when it's let go.",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "parts0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "F7",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "plain",
+   "name": "Paste as plain text",
+   "actions": [
+    {
+     "type": "text.type",
+     "p": {
+      "text": "{clipboard()}",
+      "how": "type",
+      "gap": 0
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "Types what's on the clipboard, without its formatting.",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "plain0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "Ctrl+Shift+V",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "search",
+   "name": "Search the web for the selection",
+   "actions": [
+    {
+     "type": "clip.copy",
+     "p": {
+      "var": "selection",
+      "keep": true,
+      "timeout": 1
+     }
+    },
+    {
+     "type": "flow.if",
+     "p": {
+      "cond": {
+       "kind": "expr",
+       "p": {
+        "e": "trim(selection) == ''"
+       }
+      }
+     }
+    },
+    {
+     "type": "sys.osd",
+     "p": {
+      "text": "Select some text first",
+      "ms": 1500
+     }
+    },
+    {
+     "type": "flow.stop",
+     "p": {
+      "what": "this"
+     }
+    },
+    {
+     "type": "flow.end"
+    },
+    {
+     "type": "run.open",
+     "p": {
+      "path": "https://duckduckgo.com/?q={urlencode(trim(selection))}",
+      "args": "",
+      "dir": "",
+      "show": "normal",
+      "admin": false,
+      "wait": false
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "",
+   "favourite": true,
+   "triggers": [
+    {
+     "id": "search0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "Ctrl+Alt+S",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "ocr",
+   "name": "Copy text from the screen",
+   "actions": [
+    {
+     "type": "screen.read",
+     "p": {
+      "area": "0,0,800,400",
+      "var": "text"
+     },
+     "note": "Choose the area with the button beside the field"
+    },
+    {
+     "type": "clip.set",
+     "p": {
+      "text": "{text}"
+     }
+    },
+    {
+     "type": "sys.osd",
+     "p": {
+      "text": "{len(lines(text))} lines copied",
+      "ms": 1500
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "Reads a part of the screen with Windows' text recognition, even from pictures and videos.",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "ocr0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "Ctrl+Alt+T",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "fill",
+   "name": "Fill in a form from a list",
+   "actions": [
+    {
+     "type": "flow.comment",
+     "p": {
+      "text": "Put the cursor in the first field, then run this"
+     }
+    },
+    {
+     "type": "flow.foreach",
+     "p": {
+      "var": "line",
+      "list": "['Ada, Lovelace, 1815', 'Alan, Turing, 1912']"
+     }
+    },
+    {
+     "type": "flow.foreach",
+     "p": {
+      "var": "field",
+      "list": "split(line, ', ')"
+     }
+    },
+    {
+     "type": "text.type",
+     "p": {
+      "text": "{field}",
+      "how": "type",
+      "gap": 0
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Tab",
+      "hold": 30,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 60,
+      "max": 0
+     }
+    },
+    {
+     "type": "flow.end"
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Enter",
+      "hold": 30,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "wait.until",
+     "p": {
+      "cond": {
+       "kind": "active",
+       "p": {
+        "win": ""
+       }
+      },
+      "timeout": 10,
+      "every": 100,
+      "fail": "error",
+      "var": ""
+     }
+    },
+    {
+     "type": "flow.end"
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "The list could also come from a file: lines(read('C:\\people.csv'))",
+   "favourite": false,
+   "triggers": []
+  },
+  {
+   "id": "frames",
+   "name": "Frame by frame",
+   "actions": [
+    {
+     "type": "flow.comment",
+     "p": {
+      "text": "Down on frame 1, Right on frame 6, J on frame 16, all of them held for 3 frames"
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Down",
+      "hold": 3,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 2,
+      "max": 0
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "Right",
+      "hold": 3,
+      "times": 1,
+      "gap": 50
+     }
+    },
+    {
+     "type": "wait.frame",
+     "p": {
+      "n": 16
+     }
+    },
+    {
+     "type": "key.tap",
+     "p": {
+      "keys": "J",
+      "hold": 3,
+      "times": 1,
+      "gap": 50
+     }
+    }
+   ],
+   "play": {
+    "mode": "once",
+    "unit": "frames",
+    "fps": 60
+   },
+   "note": "Timed in frames instead of milliseconds. Scan your game's frame rate under Macro › Speed of games, or set it under Playback.",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "frames0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "F9",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "left",
+   "name": "Window to the left half",
+   "actions": [
+    {
+     "type": "win.move",
+     "p": {
+      "win": "",
+      "to": "left",
+      "x": 0,
+      "y": 0,
+      "w": 800,
+      "h": 600
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "left0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "Ctrl+Win+H",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "top",
+   "name": "Keep the window on top",
+   "actions": [
+    {
+     "type": "win.state",
+     "p": {
+      "win": "",
+      "to": "toggletop"
+     }
+    },
+    {
+     "type": "sys.osd",
+     "p": {
+      "text": "On top: on / off",
+      "ms": 900
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "top0",
+     "kind": "hotkey",
+     "p": {
+      "keys": "Ctrl+Win+T",
+      "gesture": "press",
+      "ms": 350,
+      "block": true,
+      "any": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "break",
+   "name": "Take a break",
+   "actions": [
+    {
+     "type": "sys.sound",
+     "p": {
+      "what": "ok",
+      "hz": 800,
+      "ms": 150,
+      "path": ""
+     }
+    },
+    {
+     "type": "sys.osd",
+     "p": {
+      "text": "50 minutes. Time to stand up.",
+      "ms": 8000
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "",
+   "favourite": false,
+   "triggers": [
+    {
+     "id": "break0",
+     "kind": "every",
+     "p": {
+      "n": 50,
+      "unit": "m"
+     }
+    }
+   ]
+  },
+  {
+   "id": "retry",
+   "name": "Try again until it works",
+   "actions": [
+    {
+     "type": "flow.repeat",
+     "p": {
+      "mode": "n",
+      "n": 5,
+      "var": "attempt"
+     }
+    },
+    {
+     "type": "flow.try",
+     "p": {}
+    },
+    {
+     "type": "web.request",
+     "p": {
+      "method": "GET",
+      "url": "https://example.com/",
+      "headers": "",
+      "body": "",
+      "timeout": 10,
+      "var": "answer",
+      "fail": true
+     }
+    },
+    {
+     "type": "flow.break",
+     "p": {
+      "cond": {}
+     }
+    },
+    {
+     "type": "flow.catch",
+     "p": {}
+    },
+    {
+     "type": "eg.log",
+     "p": {
+      "text": "Attempt {attempt}: {error}"
+     }
+    },
+    {
+     "type": "delay",
+     "p": {
+      "ms": 2000,
+      "max": 0
+     }
+    },
+    {
+     "type": "flow.end"
+    },
+    {
+     "type": "flow.end"
+    },
+    {
+     "type": "eg.log",
+     "p": {
+      "text": "Got {len(answer)} characters"
+     }
+    }
+   ],
+   "play": {
+    "mode": "once"
+   },
+   "note": "How to handle errors.",
+   "favourite": false,
+   "triggers": []
+  }
+ ]
+}
