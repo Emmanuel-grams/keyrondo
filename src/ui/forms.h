@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSet>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -74,6 +75,9 @@ public:
     // Shows the parameters of a definition (null: nothing).
     void setDef(const Def *d, const QJsonObject &values);
     QJsonObject values() const { return m_values; }
+    // A setting shown some other way, as the controller's buttons on its picture.
+    void hideParam(const QString &id, bool hide);
+    QWidget *field(const QString &id) const;   // the row of a setting; null: none
 
 signals:
     void changed(const QJsonObject &v);
@@ -92,6 +96,7 @@ private:
     QVector<Row> m_rows;
     QVBoxLayout *m_lay;
     QWidget *m_body = nullptr;
+    QSet<QString> m_hidden;
 };
 
 // Chooses one definition of a registry and edits its parameters: for conditions, triggers and key functions.

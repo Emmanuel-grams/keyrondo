@@ -126,6 +126,45 @@ int PadView::bitAt(const QPointF &p) const {
     return m_model->parts[size_t(i)].bit;
 }
 
+int PadView::buttonAt(const QPointF &p) const {
+    if (!m_model) return -1;
+    const double d = devicePixelRatioF();
+    const int i = m_scene.partAt(p * d);
+    if (i < 0 || i >= int(m_model->parts.size())) return -1;
+    const P3::Part &part = m_model->parts[size_t(i)];
+    if (part.kind != P3::Part::Cross) return part.bit;
+    // the cross: which arm, by its own right and up as they're drawn now
+    QPointF c, r, u;
+    m_scene.spot(i, {0, 0, part.hi.z}, &c);
+    m_scene.spot(i, {part.hi.x * 0.6f, 0, part.hi.z}, &r);
+    m_scene.spot(i, {0, part.hi.y * 0.6f, part.hi.z}, &u);
+    const QPointF a = r - c, b = u - c, v = p * d - c;
+    const double det = a.x() * b.y() - a.y() * b.x();
+    if (std::abs(det) < 1e-6) return Pads::Up;
+    const double x = (v.x() * b.y() - v.y() * b.x()) / det, y = (a.x() * v.y() - a.y() * v.x()) / det;
+    return std::abs(x) > std::abs(y) ? (x > 0 ? Pads::Right : Pads::Left) : (y > 0 ? Pads::Up : Pads::Down);
+}
+
+bool PadView::where(int bit, QPointF *at) const {
+    if (!m_model) return false;
+    const double d = devicePixelRatioF();
+    for (int i = 0; i < int(m_model->parts.size()); ++i) {
+        const P3::Part &part = m_model->parts[size_t(i)];
+        QPointF px;
+        bool seen = false;
+        if (part.kind == P3::Part::Cross && (bit == Pads::Up || bit == Pads::Down || bit == Pads::Left || bit == Pads::Right)) {
+            const float x = bit == Pads::Right ? 0.62f : bit == Pads::Left ? -0.62f : 0, y = bit == Pads::Up ? 0.62f : bit == Pads::Down ? -0.62f : 0;
+            seen = m_scene.spot(i, {part.hi.x * x, part.hi.y * y, part.hi.z}, &px);
+        } else if (part.bit == bit && part.kind != P3::Part::Cross)
+            seen = m_scene.spot(i, {(part.lo.x + part.hi.x) / 2, (part.lo.y + part.hi.y) / 2, part.hi.z}, &px);
+        else continue;
+        if (!seen) return false;
+        *at = px / d;
+        return true;
+    }
+    return false;
+}
+
 void PadView::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
@@ -177,13 +216,55 @@ void PadView::paintEvent(QPaintEvent *) {
             const bool lit = l.lit && (m_now.pressed & Pads::bit(l.bit));
             p.fillPath(t.map(path), lit ? onAccent : lines ? Theme::TEXT : srgb(l.ink));
         }
+    // ---- what each button plays, where it can be seen: pushed out from the middle, so that neighbours don't cover each other
+    m_shown.clear();
+    if (m_labels.isEmpty()) return;
+    QFont tf(QStringLiteral("Segoe UI"));
+    tf.setPixelSize(11);
+    tf.setWeight(QFont::DemiBold);
+    p.setFont(tf);
+    const QFontMetricsF fm(tf);
+    const QPointF mid(width() / 2.0, height() / 2.0);
+    QVector<QRectF> taken;
+    for (auto it = m_labels.begin(); it != m_labels.end(); ++it) {
+        QPointF at;
+        if (it.value().isEmpty() || !where(it.key(), &at)) continue;
+        QPointF out = at - mid;
+        const double len = std::hypot(out.x(), out.y());
+        out = len > 1 ? out / len : QPointF(0, -1);
+        const QString t = fm.elidedText(it.value(), Qt::ElideRight, 110);
+        const QSizeF sz(fm.horizontalAdvance(t) + 10, fm.height() + 4);
+        QRectF r(at + out * 16 - QPointF(sz.width() / 2, sz.height() / 2), sz);
+        for (int n = 0; n < 6; ++n) {   // past the ones already there
+            bool hit = false;
+            for (const QRectF &x : std::as_const(taken)) hit |= x.adjusted(-2, -2, 2, 2).intersects(r);
+            if (!hit) break;
+            r.translate(out * (sz.height() * 0.8));
+        }
+        taken << r;
+        p.setPen(QPen(QColor(Theme::ACCENT.red(), Theme::ACCENT.green(), Theme::ACCENT.blue(), 150), 1));
+        p.drawLine(at, r.center());
+        p.setPen(QPen(Theme::ACCENT, 1));
+        QColor bg = Theme::PANEL;
+        bg.setAlpha(235);
+        p.setBrush(bg);
+        p.drawRoundedRect(r, 4, 4);
+        p.setPen(Theme::TEXT);
+        p.drawText(r, Qt::AlignCenter, t);
+        m_shown.insert(it.key());
+    }
 }
 
 void PadView::resizeEvent(QResizeEvent *) { view(false); }
 
 void PadView::mousePressEvent(QMouseEvent *e) {
+    if (e->button() == Qt::RightButton) {
+        emit menuWanted(buttonAt(e->position()), e->globalPosition().toPoint());
+        return;
+    }
     if (e->button() != Qt::LeftButton) return;
     m_drag = true;
+    m_moved = 0;
     m_from = e->position();
     setCursor(Qt::ClosedHandCursor);
 }
@@ -192,15 +273,19 @@ void PadView::mouseMoveEvent(QMouseEvent *e) {
     if (!m_drag) return;
     const QPointF d = e->position() - m_from;
     m_from = e->position();
+    m_moved += std::abs(d.x()) + std::abs(d.y());
+    if (m_moved < 5) return;   // not yet: it may be a click
     m_yaw = std::remainder(m_yaw + float(d.x()) * 0.011f, 2 * float(M_PI));
     m_pitch = qBound(-1.5f, m_pitch + float(d.y()) * 0.009f, 1.7f);
     view(true);
     emit turned();
 }
 
-void PadView::mouseReleaseEvent(QMouseEvent *) {
+void PadView::mouseReleaseEvent(QMouseEvent *e) {
+    const bool click = m_drag && m_moved < 5 && e->button() == Qt::LeftButton;
     m_drag = false;
     setCursor(Qt::OpenHandCursor);
+    if (click) emit clicked(buttonAt(e->position()));
 }
 
 void PadView::mouseDoubleClickEvent(QMouseEvent *) { look(Front); }

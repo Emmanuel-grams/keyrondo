@@ -13,9 +13,11 @@
 
 namespace Custom {
 QStringList allPages();                        // "macros", "bindings", …
+QStringList standardPages();                   // the same, in the order they come in
 QString pageName(const QString &key);
 QString pageIcon(const QString &key);
-QString pageSide(const QString &key);          // "game", "auto", "" for both
+QString pageSide(const QString &key);          // "game", "auto", "assist", "" for both of the first two
+bool onSide(const QString &key, const QString &side);   // shown on this side: its own pages, and what it shares
 QStringList pages(const Library *lib);         // those that are shown, in their order
 QStringList statusItems();                     // all there are
 bool status(const Library *lib, const QString &item);  // shown?

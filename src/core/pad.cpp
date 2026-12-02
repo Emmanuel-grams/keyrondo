@@ -219,6 +219,14 @@ bool parsePs3(const quint8 *d, int n, State *s) {
 }
 
 // From the left stick on; shared by the PlayStation 4's reports and the short one of the 5 over Bluetooth.
+// Not tried with a real controller: the sizes are those others use for these controllers.
+static double i16(const quint8 *d) { return double(qint16(quint16(d[0] | d[1] << 8))); }
+static void gyroPs(const quint8 *g, State *x) {
+    constexpr double perDegree = 16.0;
+    x->gyro = true;
+    x->pitch = i16(g) / perDegree, x->yaw = i16(g + 2) / perDegree, x->roll = i16(g + 4) / perDegree;
+}
+
 static State ps4Body(const quint8 *d) {
     State x;
     x.lx = stick8(d[0]), x.ly = -stick8(d[1]), x.rx = stick8(d[2]), x.ry = -stick8(d[3]);
@@ -234,6 +242,7 @@ bool parsePs4(const quint8 *d, int n, State *s) {
     else if (n >= 34 && d[0] == 0x11) at = 3;
     else return false;
     State x = ps4Body(d + at);
+    if (n >= at + 18) gyroPs(d + at + 12, &x);
     if (n > at + 29 && (at == 3 || n >= 32)) {
         const quint8 p = d[at + 29];
         x.charging = p & 0x10;
@@ -258,6 +267,7 @@ bool parsePs5(const quint8 *d, int n, int len, State *s) {
     x.lt = p[4] / 255.0, x.rt = p[5] / 255.0;
     x.buttons = hatBits(p[7] & 15) | pick(p[7], psFace) | pick(p[8], psMore) | pick(p[9], {{0x01, Guide}, {0x02, Touch}, {0x04, Mute}, {0x10, P1}, {0x20, P2}, {0x40, P3}, {0x80, P4}});
     x.buttons &= ~(bit(LT) | bit(RT));
+    gyroPs(p + 15, &x);
     const int level = p[52] & 15, how = p[52] >> 4;
     x.battery = how == 2 ? 100 : how > 2 ? -1 : qMin(100, level * 10 + 5);
     x.charging = how == 1;
@@ -283,6 +293,11 @@ bool parseSwitch(Type t, const quint8 *d, int n, SwitchSticks *c, State *s) {
         if (t != Type::JoyConL) x.rx = c->rx.put(d[9] | (d[10] & 15) << 8), x.ry = c->ry.put(d[10] >> 4 | d[11] << 4);
         x.battery = qMin(4, d[2] >> 5) * 25;
         x.charging = d[2] & 0x10;
+        if (d[0] == 0x30 && n >= 25) {  // the first of three samples
+            constexpr double perDegree = 14.3;
+            x.gyro = true;
+            x.roll = i16(d + 19) / perDegree, x.pitch = i16(d + 21) / perDegree, x.yaw = i16(d + 23) / perDegree;
+        }
     } else if (n >= 12 && d[0] == 0x3F) {  // over Bluetooth, until a program asks for more; the Joy-Cons' sticks are directions only
         if (t == Type::SwitchPro) {
             x.buttons = pick(d[1], {{0x01, A}, {0x02, B}, {0x04, X}, {0x08, Y}, {0x10, LB}, {0x20, RB}, {0x40, LT}, {0x80, RT}}) | hatBits(d[3] & 15);

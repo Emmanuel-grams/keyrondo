@@ -23,6 +23,7 @@
 #include "engine/winutil.h"
 #include "ui/overlay.h"
 #include "ui/access.h"
+#include "ui/keypick.h"
 #include "ui/theme.h"
 #include "auto/script.h"
 #include "auto/store.h"
@@ -318,9 +319,21 @@ void Form::setDef(const Def *d, const QJsonObject &values) {
     updateVisible();
 }
 
+void Form::hideParam(const QString &id, bool hide) {
+    if (hide) m_hidden.insert(id);
+    else m_hidden.remove(id);
+    updateVisible();
+}
+
+QWidget *Form::field(const QString &id) const {
+    for (const Row &r : m_rows)
+        if (r.p.id == id) return r.field;
+    return nullptr;
+}
+
 void Form::updateVisible() {
     for (const Row &r : std::as_const(m_rows)) {
-        const bool v = paramVisible(r.p, m_values);
+        const bool v = paramVisible(r.p, m_values) && !m_hidden.contains(r.p.id);
         r.field->setVisible(v);
     }
 }
@@ -330,6 +343,12 @@ QWidget *Form::make(const Param &p) {
     const QJsonValue v = m_values.contains(id) ? m_values.value(id) : p.def;
     switch (p.type) {
     case PT::Text: case PT::Var: {
+        if (!p.pick.isEmpty()) {   // keys: chosen on a picture as well
+            auto *k = new KeysField(m_c, p.pick, p.label);
+            k->setText(v.toString());
+            connect(k, &KeysField::edited, this, [this, id](const QString &s) { set(id, s); });
+            return k;
+        }
         auto *e = new QLineEdit(v.isDouble() ? QString::number(v.toDouble(), 'g', 10) : v.toString());
         if (p.type == PT::Var) e->setPlaceholderText(QStringLiteral("name"));
         connect(e, &QLineEdit::textEdited, this, [this, id](const QString &s) { set(id, s); });
@@ -752,14 +771,11 @@ KindForm::KindForm(FormContext *c, Registry &r, bool negatable, const QString &n
         if (d.id.isEmpty()) continue;
         if (d.cat != cat && !d.cat.isEmpty()) {
             cat = d.cat;
-            m_combo->addItem(cat.toUpper());
+            m_combo->addItem(cat);
             if (QStandardItem *it = model->item(m_combo->count() - 1)) {
                 it->setFlags(Qt::NoItemFlags);
                 it->setForeground(Theme::TEXT_DIM);
-                QFont f = m_combo->font();
-                f.setPointSizeF(7.5);
-                f.setBold(true);
-                it->setFont(f);
+                it->setFont(Theme::font(Theme::Type::Strong));
             }
         }
         if (d.icon.isEmpty()) m_combo->addItem(d.name, d.id);

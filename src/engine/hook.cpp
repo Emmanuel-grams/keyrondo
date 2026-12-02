@@ -1,9 +1,13 @@
 #include "engine/hook.h"
 
+#include <chrono>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+
+#include <cmath>
 
 #include "engine/output.h"
 
@@ -13,8 +17,14 @@ static bool askAll() {
     static const bool on = qEnvironmentVariableIsSet("EG_RAW_TEST");
     return on;
 }
+// For the live test: what it sends with this mark counts as pressed by hand, for Assistance.
+constexpr ULONG_PTR HandMark = 0x7E57;
+static bool handTest() {
+    static const bool on = qEnvironmentVariableIsSet("EG_ASSIST_TEST");
+    return on;
+}
 
-enum : UINT { WM_EG_REINSTALL = WM_APP + 1, WM_EG_MOUSE, WM_EG_QUIT, WM_EG_LIGHT };
+enum : UINT { WM_EG_REINSTALL = WM_APP + 1, WM_EG_MOUSE, WM_EG_QUIT, WM_EG_LIGHT, WM_EG_ASSIST, WM_EG_SEND, WM_EG_STUCK };
 
 void Hook::Table::index() {
     byCode.clear();
@@ -44,14 +54,29 @@ struct HookProcs {
             if (k->dwExtraInfo == EG_SIGNATURE) {
                 g_hook->tell(c, scan, down, Clock::us());
                 g_hook->own(c, down);
-                if (g_hook->m_watch) g_hook->seen(c, down, false, scan, Clock::us(), 2);
+                if (g_hook->watching()) g_hook->seen(c, down, false, scan, Clock::us(), 2);
             }
             // AltGr comes with a Ctrl nobody pressed, which has its own scan code
             else if (k->vkCode != VK_PACKET && k->scanCode != 0x21D && k->vkCode != 0xFF && k->vkCode != 0xE8) {
                 const bool caps = GetKeyState(VK_CAPITAL) & 1, repeat = down && g_hook->isDown(c);
                 const qint64 us = Clock::us();
+                const bool hand = !(k->flags & LLKHF_INJECTED) || askAll() || (handTest() && k->dwExtraInfo == HandMark);
+                if (hand) {
+                    const int s = Hook::slot(c);
+                    const bool again = down && g_hook->m_phys[s];
+                    g_hook->m_phys[s] = down;
+                    if (down && !again) ++g_hook->counts.keys;
+                    if (!g_hook->m_assist) g_hook->m_sent[s] = down;
+                    if (g_hook->m_assist || g_hook->m_lockedUntil) {
+                        const int r = g_hook->assistKey(c, down, again, scan, us, caps);
+                        if (r > 0) {
+                            if (g_hook->watching()) g_hook->seen(c, down, repeat, scan, us, 1);
+                            return 1;
+                        }
+                    }
+                }
                 const bool eat = g_hook->handle(c, down, scan, 0, 0, caps, (k->flags & LLKHF_INJECTED) && !askAll() ? 0 : int(Hook::Ask));
-                if (g_hook->m_watch) g_hook->seen(c, down, repeat, scan, us, eat);
+                if (g_hook->watching()) g_hook->seen(c, down, repeat, scan, us, eat);
                 if (eat) return 1;
                 g_hook->tell(c, scan, down, us);
             }
@@ -64,6 +89,36 @@ struct HookProcs {
         const auto *m = reinterpret_cast<const MSLLHOOKSTRUCT *>(l);
         const bool ours = m->dwExtraInfo == EG_SIGNATURE;
         if (ours && (w == WM_MOUSEMOVE || !g_hook->m_watch)) return CallNextHookEx(nullptr, n, w, l);
+        const bool hand = !(m->flags & LLMHF_INJECTED) && !ours;
+        if (w == WM_MOUSEMOVE && hand && g_hook->m_lockedUntil && g_hook->locked()) return 1;
+        if (w == WM_MOUSEMOVE && hand && g_hook->m_assist && !g_hook->m_assist->raw && (g_hook->m_assist->pointer || g_hook->m_assist->edges) && !g_hook->m_watchQuiet) {
+            AssistLive &a = *g_hook->m_assist;
+            ++g_hook->counts.moves;
+            POINT cur;
+            GetCursorPos(&cur);
+            const qint64 us = Clock::us();
+            QPointF d(m->pt.x - cur.x, m->pt.y - cur.y);
+            if (a.pointer) d = a.pointer->move(d.x(), d.y(), us);
+            QPoint to;
+            if (a.edges) to = a.edges->apply(QPoint(cur.x, cur.y), d + g_hook->m_frac, us), g_hook->m_frac = {};
+            else {
+                d += g_hook->m_frac;
+                to = QPoint(cur.x + int(std::trunc(d.x())), cur.y + int(std::trunc(d.y())));
+                g_hook->m_frac = d - QPointF(std::trunc(d.x()), std::trunc(d.y()));
+            }
+            g_hook->armTimer();
+            if (to != QPoint(m->pt.x, m->pt.y)) {
+                ++g_hook->counts.moved;
+                SetCursorPos(to.x(), to.y());
+                if (g_hook->m_recMoves || g_hook->m_tableMoves) {
+                    HookEvent e{HookEvent::Move};
+                    e.x = to.x(), e.y = to.y();
+                    e.us = us;
+                    g_hook->post(e);
+                }
+                return 1;
+            }
+        }
         if (w == WM_MOUSEMOVE) {
             if (g_hook->m_recMoves || g_hook->m_tableMoves) {
                 HookEvent e{HookEvent::Move};
@@ -90,13 +145,41 @@ struct HookProcs {
         case WM_MOUSEHWHEEL: c = Keys::mouse(short(HIWORD(m->mouseData)) > 0 ? Keys::WheelRight : Keys::WheelLeft); down = wheel = true; break;
         default: break;
         }
+        if (c && hand && down && !wheel) ++g_hook->counts.clicks;
+        if (c && hand && !wheel && !g_hook->m_assist) g_hook->m_sent[Hook::slot(c)] = down;
         if (c && ours) g_hook->seen(c, down, false, 0, Clock::us(), 2);
-        else if (c) {
+        else if (c && hand && (g_hook->m_assist || g_hook->m_lockedUntil) && !g_hook->m_watchQuiet) {
+            const qint64 us = Clock::us();
+            if (g_hook->m_lockedUntil && g_hook->locked()) return 1;
+            if (AssistLive *a = g_hook->m_assist.get()) {
+                if (wheel && a->wheel) {
+                    const int delta = short(HIWORD(m->mouseData));
+                    const bool across = w == WM_MOUSEHWHEEL;
+                    const QPoint r = a->wheel->wheel(across ? delta : 0, across ? 0 : delta, us);
+                    if (r != QPoint(across ? delta : 0, across ? 0 : delta)) {
+                        if (!r.isNull()) WinOutput().wheel(r.x(), r.y());
+                        return 1;
+                    }
+                }
+                if (!wheel) {
+                    if (down && a->pointer) a->pointer->buttonDown(us);
+                    if (down && a->strain) ++g_hook->clicked;
+                    const int s = Hook::slot(c);
+                    const bool again = down && g_hook->m_phys[s];
+                    g_hook->m_phys[s] = down;
+                    if (g_hook->assistKey(c, down, again, 0, us, false) > 0) {
+                        if (g_hook->watching()) g_hook->seen(c, down, false, 0, us, 1);
+                        return 1;
+                    }
+                }
+            }
+        }
+        if (c && !ours) {
             const int dev = (m->flags & LLMHF_INJECTED) && !askAll() ? 0 : int(Hook::Ask);
             const qint64 us = Clock::us();
             const bool eat = g_hook->handle(c, down, 0, m->pt.x, m->pt.y, false, dev, wheel ? short(HIWORD(m->mouseData)) : 0);
             if (wheel) g_hook->handle(c, false, 0, m->pt.x, m->pt.y, false, dev);
-            if (g_hook->m_watch) g_hook->seen(c, down, false, 0, us, eat);
+            if (g_hook->watching()) g_hook->seen(c, down, false, 0, us, eat);
             if (eat) return 1;
         }
         return CallNextHookEx(nullptr, n, w, l);
@@ -133,6 +216,16 @@ struct HookProcs {
         const RAWMOUSE &r = ri.data.mouse;
         if (r.ulExtraInformation == ULONG(EG_SIGNATURE)) return;
         const bool move = r.lLastX || r.lLastY;
+        if (move && ri.header.hDevice && !(r.usFlags & MOUSE_MOVE_ABSOLUTE) && k.m_assist && k.m_assist->raw && k.m_assist->pointer && !k.m_watchQuiet) {
+            ++k.counts.moves;
+            const QPointF want = k.m_assist->pointer->move(r.lLastX, r.lLastY, Clock::us());
+            QPointF fix = want - QPointF(r.lLastX, r.lLastY) + k.m_rawFrac;
+            const int fx = int(std::trunc(fix.x())), fy = int(std::trunc(fix.y()));
+            k.m_rawFrac = fix - QPointF(fx, fy);
+            if (fx || fy) ++k.counts.moved;
+            if (fx || fy) WinOutput().moveBy(fx, fy);
+            k.armTimer();
+        }
         if (k.m_recRaw && !(r.usFlags & MOUSE_MOVE_ABSOLUTE) && move && ri.header.hDevice) {
             HookEvent e{HookEvent::Raw};
             e.x = r.lLastX, e.y = r.lLastY;
@@ -194,6 +287,13 @@ struct HookProcs {
 
 Hook::Hook() : m_table(std::make_shared<Table>()) {
     for (auto &d : m_down) d = false;
+    for (auto &d : m_phys) d = false;
+    for (auto &d : m_sent) d = false;
+    assistSend = [](const Assist::Ev &e) {
+        WinOutput out;
+        if (e.repeat || e.down) out.press(e.c, true);
+        else out.press(e.c, false);
+    };
     resend = [](Keys::Code c, bool down, int wheel) {
         WinOutput out;
         if (!wheel) out.press(c, down);
@@ -218,6 +318,9 @@ void Hook::stop() {
     g_hook = nullptr;
     // nothing is watched now: start afresh next time
     for (auto &d : m_down) d = false;
+    for (auto &d : m_phys) d = false;
+    for (auto &d : m_sent) d = false;
+    m_after.clear();
     for (bool &b : m_swallowed) b = false;
     for (bool &b : m_ourUp) b = false;
     m_light = false;
@@ -241,21 +344,59 @@ void Hook::loop() {
     wc.lpszClassName = L"KeyrondoInput";
     RegisterClassW(&wc);
     m_window = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    m_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!m_timer) m_timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
     install();
     m_threadId = GetCurrentThreadId();
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (msg.hwnd) {
-            DispatchMessageW(&msg);
-            continue;
+    assistSwap();
+    bool quit = false;
+    while (!quit) {
+        HANDLE t = static_cast<HANDLE>(m_timer);
+        const DWORD r = MsgWaitForMultipleObjectsEx(t ? 1 : 0, &t, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (r == WAIT_OBJECT_0 && t) assistTick(Clock::us());
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT || msg.message == WM_EG_QUIT) {
+                quit = true;
+                break;
+            }
+            if (msg.hwnd) {
+                DispatchMessageW(&msg);
+                continue;
+            }
+            if (msg.message == WM_EG_REINSTALL) {
+                bool held = false;
+                for (const auto &d : m_down) held |= d.load();
+                if (!held || msg.wParam) install();
+            } else if (msg.message == WM_EG_MOUSE) updateMouse();
+            else if (msg.message == WM_EG_ASSIST) assistSwap();
+            else if (msg.message == WM_EG_SEND)  // what comes after the key the hook was called for: now that it has gone on
+                while (!m_after.empty()) {
+                    const Assist::Ev e = m_after.front();
+                    m_after.pop_front();
+                    assistOut(e, GetKeyState(VK_CAPITAL) & 1);
+                }
+            else if (msg.message == WM_EG_STUCK && m_assist) {
+                for (int s = 0; s < 512; ++s) {
+                    const Keys::Code c = Keys::Code(s);
+                    const int vk = Keys::vk(c);
+                    if (!vk || Keys::variant(c) || m_phys[s] || !(GetAsyncKeyState(vk) & 0x8000)) continue;
+                    if (vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2) continue;
+                    if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;  // Windows' own, for either side
+                    WinOutput().key(c, false);
+                    m_down[s] = false;
+                    if (m_assist->notes) m_assist->notes->put({Clock::us(), Assist::Why::Stuck, c, 0, 0});
+                }
+            }
         }
-        if (msg.message == WM_EG_QUIT) break;
-        if (msg.message == WM_EG_REINSTALL) {
-            bool held = false;
-            for (const auto &d : m_down) held |= d.load();
-            if (!held || msg.wParam) install();
-        } else if (msg.message == WM_EG_MOUSE) updateMouse();
     }
+    {  // what Assistance holds is let go
+        std::lock_guard<std::mutex> l(m_assistLock);
+        m_assistNext.reset();
+    }
+    assistSwap();
     uninstall();
+    if (m_timer) CloseHandle(static_cast<HANDLE>(m_timer));
+    m_timer = nullptr;
     for (const USHORT usage : {USHORT(2), USHORT(6)}) {
         RAWINPUTDEVICE rd{1, usage, RIDEV_REMOVE, nullptr};
         RegisterRawInputDevices(&rd, 1, sizeof rd);
@@ -282,11 +423,11 @@ void Hook::uninstall() {
 
 // Every movement of the mouse goes through this hook, so it is only there while something needs it.
 void Hook::updateMouse() {
-    const bool want = m_recording || m_capture || m_tableMouse || m_watch;
+    const bool want = m_recording || m_capture || m_tableMouse || m_watch || m_see || m_assistMouse || m_lockedUntil;
     if (want && !m_mouse) m_mouse = SetWindowsHookExW(WH_MOUSE_LL, HookProcs::mouse, GetModuleHandleW(nullptr), 0);
     else if (!want)
         if (void *h = m_mouse.exchange(nullptr)) UnhookWindowsHookEx(static_cast<HHOOK>(h));
-    const bool rawMouse = m_recRaw || m_recDevs || m_watch || m_tableRawMouse, rawKeys = (m_recDevs || m_watch || m_tableRawKeys) && !m_capture && !m_rawRest;
+    const bool rawMouse = m_recRaw || m_recDevs || m_watch || m_tableRawMouse || m_assistRaw, rawKeys = (m_recDevs || m_watch || m_tableRawKeys) && !m_capture && !m_rawRest;
     const auto raw = [this](USHORT usage, bool on) {
         RAWINPUTDEVICE rd{1, usage, DWORD(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? static_cast<HWND>(m_window) : nullptr};
         return RegisterRawInputDevices(&rd, 1, sizeof rd) && on;
@@ -373,6 +514,10 @@ void Hook::setRecording(bool on, bool moves, bool raw, bool devices) {
     if (on) m_lastMouse = -1;
     m_recording = on;
     if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
+}
+
+void Hook::setSee(bool on) {
+    if (m_see.exchange(on) != on && m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
 }
 
 void Hook::setCapture(bool on) {
@@ -782,4 +927,175 @@ bool Hook::handle(Keys::Code c, bool down, quint32 scan, int x, int y, bool caps
     }
     if (m_recording || table->typing) key(e, dev);
     return false;
+}
+
+// ------------------------------------------------------------------------------------------------ Assistance
+void Hook::setAssist(std::shared_ptr<AssistLive> a) {
+    m_assistMouse = a && a->mouse();
+    m_assistRaw = a && a->raw && a->pointer;
+    m_assistOn = bool(a);
+    {
+        std::lock_guard<std::mutex> l(m_assistLock);
+        m_assistNext = std::move(a);
+    }
+    if (m_threadId) {
+        PostThreadMessageW(m_threadId, WM_EG_ASSIST, 0, 0);
+        PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
+    } else assistSwap();  // tests: no thread
+}
+
+void Hook::releaseStuck() {
+    if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_STUCK, 0, 0);
+}
+
+// On the hook's thread: the new one takes over, and whatever the old one held is let go.
+void Hook::assistSwap() {
+    std::shared_ptr<AssistLive> next;
+    {
+        std::lock_guard<std::mutex> l(m_assistLock);
+        next = m_assistNext;
+    }
+    if (next == m_assist) return;
+    const qint64 us = Clock::us();
+    while (!m_after.empty()) {
+        assistOut(m_after.front(), false);
+        m_after.pop_front();
+    }
+    if (m_assist && m_assist->keys)
+        for (const Assist::Ev &e : m_assist->keys->flush(us)) assistOut(e, false);
+    m_assist = next;
+    m_frac = m_rawFrac = {};
+    armTimer();
+}
+
+// What Assistance lets out that isn't the very key the hook was called for: through hotkeys and bindings first, as if it had
+// been pressed so, then to programs.
+void Hook::assistOut(const Assist::Ev &e, bool caps) {
+    const int s = slot(e.c);
+    const bool down = e.down || e.repeat;
+    if (m_heldAt[s] && m_heldDown[s] == down) {
+        const qint64 d = Clock::us() - m_heldAt[s];
+        counts.delay[counts.delays.fetch_add(1) % Counts::Kept] = qint32(qMin<qint64>(d, 60000000));
+        m_heldAt[s] = 0;
+    }
+    m_sent[s] = down;
+    if (handle(e.c, down, e.scan, 0, 0, caps, -1)) return;
+    if (assistSend) assistSend(e);
+}
+
+bool Hook::lockedNow(Keys::Code c, bool down) {
+    if (!m_lockedUntil) return false;
+    if (Clock::us() >= m_lockedUntil) {
+        m_lockedUntil = 0;
+        return false;
+    }
+    // Ctrl, Alt and Shift held together end it
+    const auto held = [this](int a, int b) { return m_phys[slot(Keys::make(0, quint32(a)))] || m_phys[slot(Keys::make(0, quint32(b)))]; };
+    if (down && held(VK_LCONTROL, VK_RCONTROL) && held(VK_LMENU, VK_RMENU) && held(VK_LSHIFT, VK_RSHIFT)) {
+        m_lockedUntil = 0;
+        return true;
+    }
+    Q_UNUSED(c);
+    return true;
+}
+
+// 1: kept from programs; -1: it goes on as it came, through the hotkeys.
+int Hook::assistKey(Keys::Code c, bool down, bool repeat, quint32 scan, qint64 us, bool caps) {
+    if (lockedNow(c, down)) return 1;
+    AssistLive *a = m_assist.get();
+    if (!a || m_watchQuiet) return -1;
+    if (a->strain && down && !repeat && Keys::kind(c) == Keys::Keyboard) {
+        if (Assist::leftHalf(scan & 0xff)) ++pressedLeft;
+        else ++pressedRight;
+    }
+    if (down && a->pointer && Keys::kind(c) == Keys::Keyboard) a->pointer->typed(us);
+    const int s = slot(c);
+    if (!a->keys || a->keys->empty()) {
+        m_sent[s] = down;
+        return -1;
+    }
+    Assist::Ev in{c, down, us, scan};
+    in.repeat = repeat;
+    const auto t0 = std::chrono::steady_clock::now();
+    const QVector<Assist::Ev> out = a->keys->feed(in);
+    counts.costNs = qint32(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    int at = -1;
+    for (int i = 0; i < out.size(); ++i)
+        if (out[i].orig) at = i;
+    ++counts.in;
+    if (at < 0 || out.size() != 1) ++counts.changed;
+    if (at < 0) {   // held back, for now at least
+        m_heldAt[s] = us;
+        m_heldDown[s] = down;
+    } else {
+        m_heldAt[s] = 0;
+        m_sent[s] = down;
+    }
+    for (int i = 0; i < (at < 0 ? out.size() : at); ++i) assistOut(out[i], caps);   // before the key: they arrive first
+    bool later = false;
+    for (int i = at + 1; at >= 0 && i < out.size(); ++i) {
+        m_after.push_back(out[i]);
+        later = true;
+    }
+    if (later && m_threadId) PostThreadMessageW(m_threadId, WM_EG_SEND, 0, 0);
+    armTimer();
+    return at < 0 ? 1 : -1;
+}
+
+bool Hook::simulateAssisted(Keys::Code c, bool down, quint32 scan, bool repeat) {
+    const int s = slot(c);
+    m_phys[s] = down;
+    const int r = assistKey(c, down, repeat, scan, Clock::us(), false);
+    if (r > 0) return true;
+    const bool eat = handle(c, down, scan, 0, 0, false, 0);
+    while (!m_after.empty()) {  // there's no message loop in tests
+        assistOut(m_after.front(), false);
+        m_after.pop_front();
+    }
+    return eat;
+}
+
+void Hook::assistTick(qint64 us) {
+    AssistLive *a = m_assist.get();
+    if (!a) return;
+    if (a->keys)
+        for (const Assist::Ev &e : a->keys->tick(us)) assistOut(e, GetKeyState(VK_CAPITAL) & 1);
+    if (a->pointer && a->pointer->due() && a->pointer->due() <= us) {
+        const QPointF d = a->pointer->tick(us);
+        if (a->raw) {
+            const QPointF f = d + m_rawFrac;
+            const int fx = int(std::trunc(f.x())), fy = int(std::trunc(f.y()));
+            m_rawFrac = f - QPointF(fx, fy);
+            if (fx || fy) WinOutput().moveBy(fx, fy);
+        } else if (m_threadId) {
+            POINT cur;
+            GetCursorPos(&cur);
+            const QPointF f = d + m_frac;
+            const int fx = int(std::trunc(f.x())), fy = int(std::trunc(f.y()));
+            m_frac = f - QPointF(fx, fy);
+            if (fx || fy) SetCursorPos(cur.x + fx, cur.y + fy);
+        }
+    }
+    armTimer();
+}
+
+void Hook::armTimer() {
+    if (!m_timer) return;
+    qint64 due = 0;
+    if (AssistLive *a = m_assist.get()) {
+        if (a->keys) due = a->keys->due();
+        if (a->pointer && a->pointer->due() && (!due || a->pointer->due() < due)) due = a->pointer->due();
+    }
+    if (!due) {
+        CancelWaitableTimer(static_cast<HANDLE>(m_timer));
+        return;
+    }
+    LARGE_INTEGER t;
+    t.QuadPart = -qMax<qint64>(1, (due - Clock::us()) * 10);  // 100 ns units, from now
+    SetWaitableTimer(static_cast<HANDLE>(m_timer), &t, 0, nullptr, nullptr, FALSE);
+}
+
+void Hook::setLocked(qint64 untilUs) {
+    m_lockedUntil = untilUs;
+    if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
 }

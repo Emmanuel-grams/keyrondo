@@ -319,10 +319,7 @@ public:
                 c.setAlpha(90);
                 return c;
             }());
-            QFont s = o.font;
-            s.setPixelSize(10);
-            s.setBold(true);
-            s.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+            const QFont s = Theme::font(Theme::Type::Strong);
             p->setFont(s);
             const QString t = i.data().toString();
             const int w = QFontMetrics(s).horizontalAdvance(t) + 16;

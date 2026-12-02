@@ -135,8 +135,8 @@ void D::flow(Registry &r) {
     add("flow.section", "Section", "Flow", "section",
         {choice("role", "Part of the macro", {{"press", "When pressed"}, {"hold", "While held (repeats)"}, {"release", "When let go"}, {"step", "Next step"}})},
         [](J p, LibP) {
-            return lit(p, "role", "hold") ? QStringLiteral("WHILE HELD") : lit(p, "role", "release") ? QStringLiteral("WHEN LET GO")
-                 : lit(p, "role", "step") ? QStringLiteral("NEXT STEP") : QStringLiteral("WHEN PRESSED");
+            return lit(p, "role", "hold") ? QStringLiteral("While held") : lit(p, "role", "release") ? QStringLiteral("When let go")
+                 : lit(p, "role", "step") ? QStringLiteral("Next step") : QStringLiteral("When pressed");
         },
         [](Run &, const Action &) {}, "Splits the macro for the playback modes “Press / hold / release” and “Next step per press”");
     add("flow.step", "Step", "Flow", "section", {text("name", "Name", "Read the data")}, [](J p, LibP) { return D::str(p, "name"); },

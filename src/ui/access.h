@@ -37,14 +37,20 @@ void announce(QWidget *w, const QString &text);
 void name(QWidget *field, const QString &label);
 }  // namespace Access
 
+class QTabWidget;
+
 class AccessDialog : public QDialog {
     Q_OBJECT
 public:
     AccessDialog(FormContext *c, QWidget *parent);
 
+protected:
+    void showEvent(QShowEvent *e) override;
+
 private:
     void store();
     FormContext *m_c;
+    QTabWidget *m_tabs;
     Access::Look m_was, m_now;
     QLabel *m_note;
     QPushButton *m_again;

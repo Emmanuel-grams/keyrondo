@@ -29,6 +29,7 @@
 #include "ui/games.h"
 #include "ui/speed.h"
 #include "ui/theme.h"
+#include "ui/widgets.h"
 
 // ------------------------------------------------------------------------------------------------ TextPage
 TextPage::TextPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
@@ -221,235 +222,6 @@ void TextPage::load() {
     m_busy = was;
 }
 
-// ----------------------------------------------------------------------------------------------- ToolsPage
-static QFrame *panel(const QString &title, const QString &hint, QVBoxLayout **body) {
-    auto *f = new QFrame;
-    f->setProperty("panel", true);
-    auto *l = new QVBoxLayout(f);
-    l->setContentsMargins(14, 10, 14, 14);
-    l->setSpacing(8);
-    auto *t = new QLabel(title);
-    t->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600;"));
-    l->addWidget(t);
-    if (!hint.isEmpty()) l->addWidget(Theme::dim(hint, true));
-    *body = l;
-    return f;
-}
-
-static void setCap(Playback *p, const QJsonObject &o) {
-    const QString cap = o.value("cap").toString();
-    p->rate = int(o.value("rate").toDouble() * 2);  // a click is two inputs
-    p->game = o.value("game").toBool(true);
-    p->cap = cap == QLatin1String("own") ? Cap::Own : cap == QLatin1String("none") ? Cap::None : Cap::Auto;
-}
-
-ToolsPage::ToolsPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
-    auto *l = new QHBoxLayout(this);
-    l->setContentsMargins(14, 14, 14, 14);
-    l->setSpacing(12);
-    auto *a = new QWidget, *b = new QWidget, *d = new QWidget;
-    buildClicker(a);
-    buildInspector(b);
-    buildKeys(d);
-    l->addWidget(a, 1);
-    l->addWidget(b, 1);
-    l->addWidget(d, 1);
-    m_timer.setInterval(80);
-    connect(&m_timer, &QTimer::timeout, this, &ToolsPage::tick);
-}
-
-void ToolsPage::buildClicker(QWidget *w) {
-    auto *wl = new QVBoxLayout(w);
-    wl->setContentsMargins(0, 0, 0, 0);
-    QVBoxLayout *l;
-    wl->addWidget(panel(QStringLiteral("Auto clicker"), QStringLiteral("Clicks over and over. %1 stops it, from anywhere.").arg(m_c->lib->setting(QStringLiteral("hkPanic"), QStringLiteral("Ctrl+Alt+Esc")).toString()), &l));
-    static Def def;
-    if (def.params.isEmpty())
-        def.params = {P::choice("button", "Button", {{"LButton", "Left"}, {"RButton", "Right"}, {"MButton", "Middle"}}), P::choice("times", "Click", {{"1", "Single"}, {"2", "Double"}}),
-                      P::choice("pace", "Speed", {{"every", "One every so often"}, {"max", "As fast as Windows allows"}}), P::choice("cap", "Limit", {{"auto", "Automatic for this PC"}, {"own", "My own"}, {"none", "None"}}).when("pace=max"), P::num("rate", "At most", 200).sfx("clicks/s").range(0, 1e6).when("pace=max&cap=own").hint("Many programs can't take more than a few hundred"),
-                      P::num("every", "Every", 100).sfx("ms").range(0.05, 1e8).when("pace=every"), P::num("vary", "Vary by ±", 0).sfx("ms").range(0, 1e8).when("pace=every"),
-                      P::choice("until", "Stop", {{"stop", "When stopped"}, {"count", "After a number of clicks"}, {"time", "After a while"}}), P::num("count", "Clicks", 100).range(1, 1e9).when("until=count"), P::num("secs", "Seconds", 60).range(0.1, 1e7).when("until=time"),
-                      P::choice("at", "Where", {{"here", "Where the pointer is"}, {"point", "At a position"}}), P::point("", "Position").when("at=point"), P::num("jitter", "Vary by", 0).sfx("px").range(0, 1000).when("at=point"),
-                      P::check("game", "Not faster than a game can take", true).hint("In a game that has been scanned (Macro › Speed of games)"), P::num("delay", "Start after", 3).sfx("s").range(0, 600)};
-    m_clicker = new Form(m_c);
-    QJsonObject v;
-    for (const Param &p : std::as_const(def.params)) v[p.id] = p.def;
-    QJsonObject have = QJsonObject::fromVariantMap(m_c->lib->setting(QStringLiteral("clicker")).toMap());
-    if (!have.contains("cap") && have.value("rate").toDouble() > 0) have["cap"] = "own";  // from 1.1
-    for (auto it = have.begin(); it != have.end(); ++it) v[it.key()] = it.value();
-    m_clicker->setDef(&def, v);
-    l->addWidget(m_clicker);
-    m_clickBtn = new QPushButton(QStringLiteral("Start"));
-    m_clickBtn->setProperty("accent", true);
-    auto *make = new QPushButton(QStringLiteral("Make it a macro"));
-    l->addWidget(m_clickBtn);
-    l->addWidget(make);
-    l->addStretch(1);
-    connect(m_clicker, &Form::changed, this, [this](const QJsonObject &o) {
-        const bool was = m_c->lib->setting(QStringLiteral("clicker")).toMap().value(QStringLiteral("pace")).toString() == QLatin1String("max");
-        m_c->lib->setSetting(QStringLiteral("clicker"), o.toVariantMap());
-        if (!was && o.value("pace").toString() == QLatin1String("max")) emit m_c->engine->wantMeasure();
-    });
-    connect(m_clickBtn, &QPushButton::clicked, this, &ToolsPage::startClicker);
-    connect(make, &QPushButton::clicked, this, [this] {
-        const QJsonObject o = m_clicker->values();
-        Macro m;
-        m.id = newId();
-        m.name = m_c->lib->uniqueName(QStringLiteral("Auto clicker"));
-        const double every = o.value("every").toDouble(100), vary = o.value("vary").toDouble();
-        m.actions = {makeAction(QStringLiteral("mouse.click"), {{"button", o["button"]}, {"at", o["at"]}, {"x", o["x"]}, {"y", o["y"]}, {"jitter", o["jitter"]}, {"times", o.value("times").toString().toInt()}, {"hold", qMin(20.0, every / 3)}}),
-                     makeAction(QStringLiteral("delay"), {{"ms", qMax(0.0, every - vary)}, {"max", vary > 0 ? every + vary : 0}})};
-        m.play.mode = PlayMode::Toggle;
-        m.play.max = o.value("pace").toString() == QLatin1String("max");
-        setCap(&m.play, o);
-        m.triggers = {Trigger{newId(), QStringLiteral("hotkey"), triggerDefs().defaults(QStringLiteral("hotkey")), true}};
-        m.triggers[0].p["keys"] = QStringLiteral("F8");
-        m_c->lib->macros.append(m);
-        m_c->lib->touch();
-        emit m_c->engine->showRequested({{"kind", "osd"}, {"text", "Made a macro: F8 starts and stops it"}, {"ms", 2500}});
-    });
-    connect(m_c->engine, &Engine::runEnded, this, [this](quint64 id) {
-        if (id != m_clickRun) return;
-        m_clickRun = 0;
-        m_clickBtn->setText(QStringLiteral("Start"));
-    }, Qt::QueuedConnection);
-}
-
-void ToolsPage::startClicker() {
-    if (m_clickRun) return m_c->engine->stopRun(m_clickRun);
-    const QJsonObject o = m_clicker->values();
-    Macro m;
-    m.id = QStringLiteral("clicker");
-    m.name = QStringLiteral("Auto clicker");
-    const double every = qMax(0.05, o.value("every").toDouble(100)), vary = o.value("vary").toDouble();
-    const QString until = o.value("until").toString();
-    const int times = qMax(1, o.value("times").toString().toInt());
-    m.play.max = o.value("pace").toString() == QLatin1String("max");
-    setCap(&m.play, o);
-    // (a wait that also holds at maximum speed)
-    m.actions << makeAction(QStringLiteral("wait.until"), {{"cond", QJsonObject{{"kind", "expr"}, {"p", QJsonObject{{"e", QStringLiteral("epoch() >= %1").arg(double(QDateTime::currentMSecsSinceEpoch()) / 1000 + o.value("delay").toDouble(), 0, 'f', 3)}}}}}, {"timeout", 0}, {"every", 20}});
-    if (until == QLatin1String("time")) m.actions << makeAction(QStringLiteral("var.set"), {{"var", "until"}, {"value", QStringLiteral("epoch() + %1").arg(o.value("secs").toDouble(60))}});
-    if (until == QLatin1String("time")) m.actions << makeAction(QStringLiteral("flow.while"), {{"cond", QJsonObject{{"kind", "expr"}, {"p", QJsonObject{{"e", "epoch() < until"}}}}}});
-    else m.actions << makeAction(QStringLiteral("flow.repeat"), {{"mode", until == QLatin1String("count") ? "n" : "forever"}, {"n", o.value("count").toDouble(100)}});
-    const double hold = qMin(20.0, every / 3);
-    m.actions << makeAction(QStringLiteral("mouse.click"), {{"button", o["button"]}, {"at", o["at"]}, {"x", o["x"]}, {"y", o["y"]}, {"jitter", o["jitter"]}, {"times", times}, {"gap", qMin(60.0, every / 3)}, {"hold", hold}});
-    const double rest = qMax(0.0, every - hold);
-    m.actions << makeAction(QStringLiteral("delay"), {{"ms", qMax(0.0, rest - vary)}, {"max", vary > 0 ? rest + vary : 0.0}});
-    m.actions << Action(QStringLiteral("flow.end"));
-    Engine::Opts op;
-    op.source = QStringLiteral("auto clicker");
-    m_clickRun = m_c->engine->startProgram(std::make_shared<Program>(Program::compile(m)), op);
-    m_clickBtn->setText(QStringLiteral("Stop"));
-}
-
-void ToolsPage::buildInspector(QWidget *w) {
-    auto *wl = new QVBoxLayout(w);
-    wl->setContentsMargins(0, 0, 0, 0);
-    QVBoxLayout *l;
-    wl->addWidget(panel(QStringLiteral("Under the pointer"), QStringLiteral("Positions, colours, windows and buttons, for use in macros. Press Ctrl to hold still."), &l));
-    m_zoom = new QLabel;
-    m_zoom->setFixedSize(176, 176);
-    m_zoom->setStyleSheet(QStringLiteral("border: 1px solid %1;").arg(Theme::BORDER.name()));
-    auto *top = new QHBoxLayout;
-    top->addWidget(m_zoom);
-    top->addSpacing(10);
-    auto *v = new QVBoxLayout;
-    m_pos = new QLabel;
-    m_pos->setProperty("timecode", true);
-    m_color = new QLabel;
-    m_color->setProperty("timecode", true);
-    m_swatch = new QLabel;
-    m_swatch->setFixedSize(60, 26);
-    m_pos->setMinimumSize(170, 40);
-    m_color->setMinimumSize(170, 40);
-    for (auto *x : {m_pos, m_color}) {
-        x->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(x);
-    }
-    v->addWidget(m_swatch);
-    v->addStretch(1);
-    top->addLayout(v, 1);
-    l->addLayout(top);
-    m_win = new QLabel;
-    m_elem = new QLabel;
-    m_win->setMinimumHeight(70);
-    m_elem->setMinimumHeight(50);
-    m_win->setAlignment(Qt::AlignTop);
-    m_elem->setAlignment(Qt::AlignTop);
-    for (auto *x : {m_win, m_elem}) {
-        x->setWordWrap(true);
-        x->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        l->addWidget(x);
-    }
-    l->addStretch(1);
-    m_freeze = new QCheckBox(QStringLiteral("Hold still"));
-    l->addWidget(m_freeze);
-}
-
-void ToolsPage::buildKeys(QWidget *w) {
-    auto *wl = new QVBoxLayout(w);
-    wl->setContentsMargins(0, 0, 0, 0);
-    QVBoxLayout *l;
-    wl->addWidget(panel(QStringLiteral("Key tester"), QStringLiteral("What a key, a mouse button or a wheel direction arrives as. With times and devices: the Devices page (Ctrl+6)."), &l));
-    m_keys = new QListWidget;
-    m_keys->setFocusPolicy(Qt::ClickFocus);
-    QFont mono(QStringLiteral("Consolas"));
-    mono.setPointSizeF(9.5);
-    m_keys->setFont(mono);
-    l->addWidget(m_keys, 1);
-    auto *b = new QPushButton(QStringLiteral("Test the next key"));
-    l->addWidget(b);
-    connect(b, &QPushButton::clicked, this, [this, b] {
-        if (!b->isEnabled() || m_c->engine->blocked()) return;
-        b->setEnabled(false);
-        b->setText(QStringLiteral("Press something…"));
-        m_c->engine->setCapture(true);
-        auto conn = std::make_shared<QMetaObject::Connection>();
-        auto end = [this, b, conn] {
-            disconnect(*conn);
-            m_c->engine->setCapture(false);
-            b->setEnabled(true);
-            b->setText(QStringLiteral("Test the next key"));
-        };
-        *conn = connect(m_c->engine, &Engine::captured, this, [this, end](Keys::Code c, quint8 mods, bool down) {
-            if (down) m_keys->insertItem(0, QStringLiteral("%1%2   vk 0x%3").arg(Keys::modsText(mods & ~Keys::modOf(c)), Keys::name(c)).arg(Keys::vk(c), 2, 16, QLatin1Char('0')));
-            else end();
-        });
-        QTimer::singleShot(8000, b, [b, end] {
-            if (!b->isEnabled()) end();
-        });
-    });
-}
-
-void ToolsPage::showEvent(QShowEvent *) { m_timer.start(); }
-void ToolsPage::hideEvent(QHideEvent *) { m_timer.stop(); }
-
-void ToolsPage::tick() {
-    if (m_freeze->isChecked() || (QApplication::queryKeyboardModifiers() & Qt::ControlModifier)) return;
-    const QPoint p = m_c->engine->out().cursor();
-    const QImage img = Screen::grab(QRect(p - QPoint(5, 5), QSize(11, 11)));
-    const QColor c = img.pixelColor(5, 5);
-    QPixmap pm(176, 176);
-    pm.fill(Theme::FIELD);
-    QPainter pt(&pm);
-    pt.drawImage(QRect(0, 0, 176, 176), img);
-    pt.setPen(QPen(Theme::ACCENT, 2));
-    pt.drawRect(80, 80, 16, 16);
-    pt.end();
-    m_zoom->setPixmap(pm);
-    const auto w = Win::info(Win::at(p));
-    const QPoint in = p - w.rect.topLeft();
-    m_pos->setText(QStringLiteral("Screen  %1, %2\nWindow  %3, %4").arg(p.x()).arg(p.y()).arg(in.x()).arg(in.y()));
-    m_color->setText(c.name().toUpper() + QStringLiteral("\n%1, %2, %3").arg(c.red()).arg(c.green()).arg(c.blue()));
-    m_swatch->setStyleSheet(QStringLiteral("background: %1; border-radius: 4px;").arg(c.name()));
-    m_win->setText(Theme::rich(QStringLiteral("<b>%1</b><br>%2<br><span style='color:DIM'>class %3   ·   %4 × %5 at %6, %7</span>").arg(w.title.toHtmlEscaped().left(90), w.exe.toHtmlEscaped(), w.cls.toHtmlEscaped()).arg(w.rect.width()).arg(w.rect.height()).arg(w.rect.x()).arg(w.rect.y())));
-    static int n = 0;
-    if (++n % 5 == 0 && w.pid != quint32(QCoreApplication::applicationPid())) {
-        const auto e = Win::uiAt(p);
-        m_elem->setText(Theme::rich(e.name.isEmpty() && e.type.isEmpty() ? QString() : QStringLiteral("<b>%1</b> “%2”<br><span style='color:DIM'>%3</span>").arg(e.type.toHtmlEscaped(), e.name.toHtmlEscaped().left(120), e.id.isEmpty() ? QString() : QStringLiteral("automation ID ") + e.id.toHtmlEscaped())));
-    }
-}
-
 // -------------------------------------------------------------------------------------------- ActivityPage
 static QTreeWidget *table(const QStringList &cols) {
     auto *t = new QTreeWidget;
@@ -484,12 +256,15 @@ ActivityPage::ActivityPage(FormContext *c, QWidget *parent) : QWidget(parent), m
     };
     m_runs = table({QStringLiteral("Macro"), QStringLiteral("Started by"), QStringLiteral("Time")});
     auto *stopAll = Theme::iconButton(QStringLiteral("stop"), QStringLiteral("Stop all"));
-    upper->addWidget(box(QStringLiteral("RUNNING"), m_runs, stopAll));
+    emptyHint(m_runs, QStringLiteral("Nothing is playing"));
+    upper->addWidget(box(QStringLiteral("Running"), m_runs, stopAll));
     m_triggers = table({QStringLiteral("Macro"), QStringLiteral("Trigger"), QStringLiteral("When")});
-    upper->addWidget(box(QStringLiteral("TRIGGERS"), m_triggers));
+    emptyHint(m_triggers, QStringLiteral("No macro starts by itself yet"));
+    upper->addWidget(box(QStringLiteral("Triggers"), m_triggers));
     m_vars = table({QStringLiteral("Variable"), QStringLiteral("Value")});
     m_vars->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    upper->addWidget(box(QStringLiteral("KEPT VARIABLES"), m_vars));
+    emptyHint(m_vars, QStringLiteral("Variables a macro keeps between plays show here"));
+    upper->addWidget(box(QStringLiteral("Kept variables"), m_vars));
     upper->setSizes({340, 560, 340});
     split->addWidget(upper);
     m_log = new QPlainTextEdit;
@@ -500,7 +275,7 @@ ActivityPage::ActivityPage(FormContext *c, QWidget *parent) : QWidget(parent), m
     mono.setPointSizeF(9.5);
     m_log->setFont(mono);
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"));
-    split->addWidget(box(QStringLiteral("LOG"), m_log, clear));
+    split->addWidget(box(QStringLiteral("Log"), m_log, clear));
     split->setSizes({360, 300});
     connect(stopAll, &QToolButton::clicked, c->engine, &Engine::stopAll);
     connect(clear, &QToolButton::clicked, this, [this] {

@@ -89,6 +89,12 @@ QRectF KeyboardView::rectOf(const Key &k) const {
     return QRectF(ox + k.r.x() * u, oy + k.r.y() * u, k.r.width() * u, k.r.height() * u).adjusted(1.5, 1.5, -1.5, -1.5);
 }
 
+QPointF KeyboardView::centreOf(Keys::Code c) const {
+    for (const Key &k : m_keys)
+        if (k.code == c) return rectOf(k).center();
+    return {};
+}
+
 int KeyboardView::at(QPointF p) const {
     for (int i = 0; i < m_keys.size(); ++i)
         if (rectOf(m_keys[i]).contains(p)) return i;
@@ -143,14 +149,30 @@ void KeyboardView::paintEvent(QPaintEvent *) {
         const bool seen = m_checking && m_seen.contains(k.code);
         if (seen) bg = Theme::SELECTED;
         if (i == m_hover) bg = bg.lighter(125);
+        const auto mark = m_marks.constFind(k.code);
+        const bool marked = mark != m_marks.cend();
+        if (marked) {
+            const QColor c = mark->c;
+            bg = QColor((bg.red() * 5 + c.red() * 4) / 9, (bg.green() * 5 + c.green() * 4) / 9, (bg.blue() * 5 + c.blue() * 4) / 9);
+            if (i == m_hover) bg = bg.lighter(120);
+        }
         if (m_pressed.contains(k.code)) bg = Theme::ACCENT;
-        p.setPen(QPen(k.code == m_sel ? Theme::ACCENT : seen ? Theme::GOOD : own ? Theme::tone(0x8a, 0x4c, 0x2c) : Theme::tone(0x36, 0x36, 0x3c), k.code == m_sel ? 2 : 1));
+        p.setPen(QPen(marked ? mark->c : k.code == m_sel ? Theme::ACCENT : seen ? Theme::GOOD : own ? Theme::tone(0x8a, 0x4c, 0x2c) : Theme::tone(0x36, 0x36, 0x3c),
+                      marked || k.code == m_sel ? 2 : 1));
         p.setBrush(bg);
         p.drawRoundedRect(r, u * 0.13, u * 0.13);
+        if (marked && !mark->tag.isEmpty() && r.width() > 14) {
+            QFont tf(QStringLiteral("Segoe UI"));
+            tf.setPixelSize(qBound(7, int(u * 0.2), 11));
+            tf.setWeight(QFont::Bold);
+            p.setFont(tf);
+            p.setPen(Theme::TEXT);
+            p.drawText(r.adjusted(2, 1, -3, 0), Qt::AlignRight | Qt::AlignTop, mark->tag);
+        }
         const QString label = Keys::label(k.code);
         const QString sum = f.kind.isEmpty() ? QString() : functionDefs().summary(f.kind, f.p, m_lib);
         p.setFont(cap);
-        p.setPen(m_pressed.contains(k.code) ? Theme::tone(0x14, 0x14, 0x14) : own ? Theme::tone(0xff, 0xd9, 0xc6) : Theme::TEXT_DIM);
+        p.setPen(m_pressed.contains(k.code) ? Theme::tone(0x14, 0x14, 0x14) : own ? Theme::tone(0xff, 0xd9, 0xc6) : marked ? Theme::TEXT : Theme::TEXT_DIM);
         const bool two = !sum.isEmpty() && r.height() > 26;
         p.drawText(r.adjusted(2, two ? r.height() * 0.1 : 0, -2, two ? -r.height() * 0.45 : 0), Qt::AlignCenter, QFontMetricsF(cap).elidedText(label, Qt::ElideNone, r.width()));
         if (two) {
@@ -246,7 +268,7 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     auto *sl = new QVBoxLayout(side);
     sl->setContentsMargins(8, 6, 8, 10);
     sl->setSpacing(8);
-    sl->addWidget(Theme::panelTitle(QStringLiteral("PROFILES")));
+    sl->addWidget(Theme::panelTitle(QStringLiteral("Profiles")));
     m_profiles = new QListWidget;
     m_profiles->setStyleSheet(QStringLiteral("background: transparent;"));
     m_profiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -286,7 +308,7 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     ml->addLayout(lr);
     m_view = new KeyboardView;
     ml->addWidget(m_view);
-    ml->addWidget(Theme::panelTitle(QStringLiteral("CHANGED KEYS")));
+    ml->addWidget(Theme::panelTitle(QStringLiteral("Changed keys")));
     m_list = new QListWidget;
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     ml->addWidget(m_list, 1);
@@ -299,7 +321,7 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     right->setMinimumWidth(270);
     auto *rl = new QVBoxLayout(right);
     rl->setContentsMargins(0, 0, 0, 0);
-    rl->addWidget(Theme::panelTitle(QStringLiteral("KEY")));
+    rl->addWidget(Theme::panelTitle(QStringLiteral("Key")));
     m_empty = Theme::dim(QStringLiteral("Click a key, a mouse button or a wheel direction to change what it does."), true);
     m_empty->setAlignment(Qt::AlignCenter);
     m_empty->setContentsMargins(20, 20, 20, 20);
@@ -310,7 +332,7 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     fl->setContentsMargins(14, 2, 14, 14);
     fl->setSpacing(10);
     m_keyName = new QLabel;
-    m_keyName->setStyleSheet(QStringLiteral("font-size: 22px; font-weight: 600;"));
+    Theme::type(m_keyName, Theme::Type::Title);
     fl->addWidget(m_keyName);
     m_func = new KindForm(c, functionDefs(), false, QStringLiteral("Default"));
     fl->addWidget(m_func);

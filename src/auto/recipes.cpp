@@ -252,13 +252,6 @@ const QVector<Recipe> &recipes() {
     return r;
 }
 
-QStringList recipeCategories() {
-    QStringList l;
-    for (const Recipe &r : recipes())
-        if (!l.contains(r.cat)) l << r.cat;
-    return l;
-}
-
 QStringList missing(const Recipe &r) {
     static QHash<QString, bool> there;
     QStringList l;

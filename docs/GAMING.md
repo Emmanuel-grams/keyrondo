@@ -1,7 +1,7 @@
 # The Gaming side
 
 Macros for keyboard, mouse and controllers: recorded, edited in a list and on a timeline, and played with exact timing.
-Back to the [overview](../README.md) · [the Automation side](AUTOMATION.md)
+Back to the [overview](../README.md) · [the Automation side](AUTOMATION.md) · [the Assistance side](ASSISTANCE.md)
 
 ![The editor and its timeline](macros.png)
 
@@ -14,6 +14,18 @@ Back to the [overview](../README.md) · [the Automation side](AUTOMATION.md)
 3. That's it. Select several delays to change them together; drag bars in the timeline to change the rhythm.
 
 The *Examples* folder has twelve macros to look at. Their triggers are off until you turn them on.
+
+## Ready-made macros
+
+![Ready-made macros](ready.png)
+
+The page **Ready-made** (`Ctrl+2`) has 524 of them, [listed here](LIBRARY.md#gaming-524). Search or choose a kind, set it on the right (your
+keys, pauses, places on the screen, the game it's for), look at what it does, and press *Add it to my macros*. From then on it's
+a macro like any other and can be changed. A key that another macro has already isn't taken away from it: the new one is switched off.
+
+They were remade from what people share for AutoHotkey, Razer Synapse, Logitech G HUB, VoiceAttack and Stream Deck (see
+[RESEARCH.md](RESEARCH.md)); no code of theirs is in here. What plays for you is marked *playing alone*, what some games allow and others don't
+*online: look at the rules*. Left out: recoil control, aiming and shooting by itself, getting round idle kicks, and anything that hides.
 
 ## Keys
 
@@ -28,7 +40,7 @@ The *Examples* folder has twelve macros to look at. Their triggers are off until
 | `F5` / `Shift+F5` / `F6` / `F10` | Play / stop / pause / one action |
 | `F9`, or click a line number | Breakpoint |
 | `Ctrl+I`, or `Enter` in the list | Insert an action |
-| `Ctrl+1` … `Ctrl+6` | Pages |
+| `Ctrl+1` … `Ctrl+7` | Pages |
 | `Ctrl+K` / `Ctrl+U` / `Ctrl+,` | Customise / accessibility / settings |
 
 The first five can be changed in *File › Settings*.
@@ -37,7 +49,7 @@ The first five can be changed in *File › Settings*.
 
 ![The check of keyboard and mouse](keys.png)
 
-The **Devices** page (`Ctrl+6`) has three parts:
+The **Devices** page (`Ctrl+7`) has three parts:
 
 - **Connected**: the keyboards, mice and controllers there are. Press something and the one it comes from lights up. A keyboard
   that has a mouse part, or a mouse with keys of its own, is one device; what a program such as G HUB made is marked as virtual.
@@ -243,6 +255,35 @@ It stops when you press a key, when the game isn't in front any more, with `Esc`
 - Tried on made-up games: at 60 pictures a second it found 18.5 ms down and up (27 presses a second), at 144 it found 8.6 ms
   (58). At maximum speed 150 of 150 presses arrived with that, and 0 and 1 of 150 without.
 - What a key does counts: one with an animation gives the speed of the animation. Choose one that acts at once.
+
+## Tools
+
+![Tools](tools.png)
+
+*Tools* has 19 small tools in a list, in groups, with the one chosen beside it. A tool works only while it's shown, unless it
+runs (an auto clicker, the key tester, a window kept on top). The emergency stop ends the clickers, the tests, *Watch a spot*
+and what is shown on the screen.
+
+| Group | Tools |
+|---|---|
+| **Click and press** | *Auto clicker* and *Auto presser*: an interval ± random or maximum speed, a number of times or a time limit, where the pointer is or a fixed place; *Make it a macro* |
+| **Under the pointer** | the position on the screen and in the window, the colour, the window and the button or field there, each with *Copy*; `Ctrl+Shift+C` copies from anywhere while it's shown; positions as `812, 440`, `{x: 812, y: 440}` or `x=812 y=440`; *Use in a macro* puts a move or a click into the macro or flow that's open, after what's selected. *Colours* keeps colours as hex, RGB, HSL and `0xBBGGRR`; *Screen ruler* measures between two points or to the edges of what's under the pointer; *Text from the screen* reads an area; *Watch a spot* sounds when an area changes |
+| **Test** | *Key tester*, *Rollover* (steps of 4 to 6 keys held at once; it names blocked keys and ghost keys), *Click speed* (5, 10 or 30 s, the best kept), *Reaction* (five rounds and their average) |
+| **Windows** | *Keep on top*, and `Ctrl+Win+T` for the window in front if you want; *Exact size* of the picture inside or of the whole window, in the middle or at a place, and back; *Borderless* on its whole monitor, never for a game on the blocked list |
+| **Time** | *Stopwatch and countdown* with laps, a small window on top and a hotkey of your own; *Keep awake* while a macro runs, for a while or until turned off (Windows is asked not to sleep; nothing is pressed); *Free hotkeys*: whether a combination is Keyrondo's, Windows' own or taken by another program |
+| **Showing** | *Keys on screen*: what's pressed, at the bottom of the screen, and clicks go through; letters typed on their own aren't shown unless you ask, since they may be a password. *Input overlay*: keyboard and mouse or the controller, live, in a window of its own for a Window Capture in OBS |
+
+### The key tester
+
+It runs until it's stopped: *Stop*, Esc held for two seconds, or the emergency stop. Every key, mouse button and wheel notch gets
+a line: the time since the one before, the key, the modifiers held, down or up, how long it was held, repeats, the virtual key, the
+scan code, extended or not, whether it was kept or passed on, and the device. With *Keep the keys from other programs* nothing
+else gets them (left clicks still go through, so that *Stop* can be clicked); without it, keys do what they always do as well.
+*Copy all* copies the lines as tab-separated text.
+
+- Tried live with F21 to F24: kept keys reach neither the window nor the macros, the times held are right, and the emergency stop
+  ends it while it keeps the keys. Let through, the window gets them and the device is named.
+- While it keeps the keys, raw input rests, so the device stays empty. Devices, timings and statistics are on *Devices*.
 
 ## Blocked games
 

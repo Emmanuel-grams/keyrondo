@@ -545,7 +545,7 @@ TimelinePanel::TimelinePanel(Document *d, QWidget *parent) : QWidget(parent) {
     l->setSpacing(0);
     auto *bar = new QHBoxLayout;
     bar->setContentsMargins(4, 0, 8, 0);
-    bar->addWidget(Theme::panelTitle(QStringLiteral("TIMELINE")));
+    bar->addWidget(Theme::panelTitle(QStringLiteral("Timeline")));
     bar->addStretch(1);
     auto *out = Theme::iconButton(QStringLiteral("zoom_out"), QStringLiteral("Zoom out (Ctrl + wheel)"));
     auto *in = Theme::iconButton(QStringLiteral("zoom_in"), QStringLiteral("Zoom in (Ctrl + wheel)"));

@@ -22,6 +22,9 @@ struct State {
     int battery = -1;                // percent
     bool charging = false;
     quint32 raw = 0;                 // a controller that Windows only describes: its buttons as they're numbered
+    // turning, in degrees a second, where the controller says so (PlayStation 4 and 5, Switch Pro): nose up, to the left, to the left side
+    bool gyro = false;
+    double pitch = 0, yaw = 0, roll = 0;
     bool operator==(const State &) const = default;
 };
 

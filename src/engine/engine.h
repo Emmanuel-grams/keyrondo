@@ -16,6 +16,7 @@
 #include "engine/devices.h"
 #include "engine/failsafe.h"
 #include "engine/hook.h"
+#include "engine/winutil.h"
 #include "engine/output.h"
 #include "engine/padreader.h"
 #include "engine/run.h"
@@ -42,6 +43,7 @@ struct AskRequest {
 
 class Monitors;
 class History;
+class Assistant;
 class ScriptHost;
 struct Script;
 
@@ -57,6 +59,7 @@ public:
     Hook &hook() { return m_hook; }
     Devices &devices() { return m_devices; }
     PadReader &pads() { return m_pads; }
+    Assistant *assistant() const { return m_assist; }
 
     // ---- running
     struct Opts {
@@ -77,6 +80,8 @@ public:
     void stopMacro(const QString &id);
     void stopAll();                                                  // panic
     bool anythingRuns() const;
+    void setFrontWindow(const Win::Info &i);          // which window is in front
+    bool waitsForWindow(const Macro &m) const;        // it's for a window that isn't in front now
     std::shared_ptr<Run> run(quint64 id) const;
     QVector<RunInfo> runs() const;
     bool macroRunning(const QString &id) const;
@@ -104,8 +109,12 @@ public:
     QVector<LogLine> logLines() const;
     void clearLog();
 
-    // ---- key capture for the editors
+    // ---- key capture for the editors; counted, so that several may ask for it
     void setCapture(bool on);
+    // Watching every input (the Devices page, the key tester): each who says so for itself. quiet: hotkeys rest meanwhile.
+    void setWatch(const void *who, bool on, bool quiet = false);
+    // Seeing what the hand presses, without raw input: keys on screen, the input overlay.
+    void setSee(const void *who, bool on);
 
     // Host
     Output &out() override { return *m_out; }
@@ -180,6 +189,7 @@ signals:
     void historyChanged();
     void scriptsChanged();
     void scriptEnded(const QString &id, int code, const QString &out);
+    void panicked();                     // the emergency stop
 
 private:
     friend class Monitors;
@@ -303,10 +313,13 @@ private:
     QVector<LogLine> m_log;
 
     std::atomic<bool> m_suspended{false}, m_blocked{false};
+    std::atomic<bool> m_watched{false};    // someone looks at every key: while keys are also kept, the emergency stop still works
     QString m_blockedBy;
     bool m_starting = false;
     QString m_forced, m_active;          // profiles
     QString m_fgExe, m_fgTitle;
+    Win::Info m_front;                                // the window in front, for macros that are only for one
+    QStringList m_waiting;                            // those whose window isn't in front
     std::atomic<quint64> m_gameLimit{0};  // hold << 32 | gap
     std::atomic<double> m_gameFps{0};
     std::atomic<bool> m_gameSteady{true};
@@ -319,12 +332,16 @@ private:
     QSet<QString> m_limitTold;
     std::atomic<quint32> m_padDown{0};
     Monitors *m_monitors = nullptr;
+    Assistant *m_assist = nullptr;
     std::unique_ptr<History> m_history;
     QThread *m_scriptThread = nullptr;
     ScriptHost *m_scripts = nullptr;     // lives on m_scriptThread
     QStringList m_scriptsBefore;         // were on when a blocked game began
     QTimer m_limits;                     // flows that take too long
     bool m_hooks = false;
+    int m_captures = 0;
+    QHash<const void *, bool> m_watchers;
+    QSet<const void *> m_seers;
     QMutex m_lightLock;
     int m_lights = 0;
     Keys::Combo m_panicCombo;            // under m_lightLock

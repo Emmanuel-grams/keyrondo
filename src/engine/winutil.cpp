@@ -620,14 +620,24 @@ bool animations() {
     return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on;
 }
 
+bool silent() {
+    static const bool on = qEnvironmentVariableIsSet("EG_SILENT");
+    return on;
+}
+
+static std::atomic<int> g_hush{0};
+void hush() { ++g_hush; }
+
 void speak(const QString &text, int rate, const std::atomic<bool> *stop) {
+    if (silent()) return;
+    const int hushed = g_hush;
     Com com;
     Ptr<ISpVoice> v;
     if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void **>(&v)))) return;
     v->SetRate(qBound(-10, rate, 10));
     v->Speak(L(text), SPF_ASYNC | SPF_IS_NOT_XML, nullptr);
     while (v->WaitUntilDone(50) == S_FALSE)
-        if (stop && *stop) {
+        if ((stop && *stop) || g_hush != hushed) {
             v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
             break;
         }

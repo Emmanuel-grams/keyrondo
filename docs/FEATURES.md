@@ -127,9 +127,17 @@ The study behind this list is in [RESEARCH.md](RESEARCH.md). “Checked” says 
 | **Updates**: GitHub, web address or folder; SHA-256; silent install and restart in the same place, also from the tray or a portable copy; own switch | asked for, EG Player | T, U, L (8.0.0 → 8.1.0, three ways) |
 | Pick a point, an area, a picture or a colour on the screen, on any monitor | Bartels, SikuliX | U (not colour) |
 | Choose a key by pressing it | all | U |
-| Auto clicker: interval ± random or maximum speed, N clicks, time limit, fixed or moving position, position ± random | OP / GS Auto Clicker | – |
-| Details under the pointer: position, colour, window, button name | AutoHotkey's Window Spy | U (shown) |
-| Key tester | AutoHotkey's key history | – (see the keyboard and mouse check) |
+| **Tools page** (3.1): 19 tools in groups, the one chosen beside the list; the emergency stop ends the clickers, the tests and what is shown | PowerToys | U |
+| **The look** (3.2): the colours, type sizes and corners of the EG apps in every background, Light and high contrast; menus behind ☰ and `Alt`, or always showing; short messages at the bottom that go away by themselves; a hint in every empty list | EG Player, Freepad, Windows 11 | U (every picture in Dark, Light, high contrast and at 150 %; contrast of every text colour) |
+| **Movement** (3.2): on a fresh start the window's parts come up one after the other (not when Keyrondo was already running, in the notification area too); pages and tools come up a little, the sides' tabs slide across, the timeline comes up from the bottom edge, the chosen tab's line and the side switch glide, menus drop in; a key, click or the wheel ends it at once; none with less movement or Windows' animation effects off; nothing runs while nothing moves | Windows 11, Freepad | U (each one ends; a key ends it; the start plays on the first show only; the timeline, menu bar and messages come back at their exact size) |
+| Auto clicker and auto presser: interval ± random or maximum speed, N times, time limit, fixed or moving position; *Make it a macro* | OP / GS Auto Clicker | – |
+| **Under the pointer**: position on the screen and in the window, colour, window, button or field, each with *Copy*; `Ctrl+Shift+C` from anywhere while it's shown; three ways to write a position; *Use in a macro* puts a move or a click into the open macro or flow | AutoHotkey's Window Spy | U (the values; into a macro, and undone) |
+| Colours (hex, RGB, HSL, `0xBBGGRR`, kept), screen ruler (two points, edges), text from the screen, watch a spot | PowerToys' Color Picker, Screen Ruler, Text Extractor | U (edges, the share that changed) |
+| **Key tester** until it's stopped: time since the last, key, modifiers, down or up, held, repeats, VK, scan code, extended, kept or passed on, device; keeps the keys or lets them through; Esc held 2 s and the emergency stop end it; *Copy all* | AutoHotkey's key history | U (Esc held), L (F21 to F24: kept from the window and the macros, times held, the emergency stop while the keys are kept; let through: the window gets them, the device is named) |
+| Rollover in guided steps, naming blocked and ghost keys; click speed; reaction | keyboard testers, CPS tests, Human Benchmark | U (the verdict) |
+| Keep on top (`Ctrl+Win+T` if wanted), exact size, borderless (never for a blocked game) | PowerToys' Always On Top, Borderless Gaming | U (the size reckoned) |
+| Stopwatch and countdown, keep awake, free hotkeys | PowerToys' Awake | U (free hotkeys: Windows' own, Keyrondo's stop) |
+| Keys on screen (letters typed on their own left out unless asked), input overlay for OBS | Carnac, NohBoard, Input Overlay | U (what's shown) |
 | What's running, all triggers, kept variables, log | Keyboard Maestro | U (shown) |
 | Import Razer Synapse XML. Written from Synapse 3's own list of element names, **not yet tried with a real export** | asked for in Synapse | T (made-up file) |
 | Export as AutoHotkey v2 script | Pulover's | T |
@@ -168,10 +176,49 @@ The study behind this list is in [RESEARCH.md](RESEARCH.md). “Checked” says 
 | **The check**: mistakes, unset variables, missing files, passwords in the open, loops without end… | asked for at Power Automate | T, U |
 | Documentation of a flow as a page; earlier versions; export with the scripts it uses | asked for at Power Automate | T, U |
 | **Runs**: history, times of steps, failures, export | UiPath Orchestrator | T, U |
-| **46 recipes** with sample files | – | R (the 21 that need neither Outlook nor the clipboard nor someone's own program; the others: checked for mistakes) |
+| **46 recipes** across several programs, with sample files | – | R (the 21 that need neither Outlook nor the clipboard nor someone's own program; the others: checked for mistakes) |
+| **677 more recipes**, to be set up before they're added (2.1) | AutoHotkey, VBA collections, PowerShell, Keyboard Maestro, Power Automate | T all are put together properly and pass the check; R 164 on sample files or a given text, 176 on an open workbook, document or presentation; the others (Outlook, windows, meetings, creative programs, what changes settings): – |
 | Dialogs: forms, files, rows of a table, progress | Power Automate Desktop | T, U |
+
+**524 ready-made macros for games** (2.1): every one is put together properly, runs, sends only what it should and lets go of every key when it's
+stopped (T, with a keyboard that isn't real). None was tried in a real game: pauses and menus differ, that's what the settings are for.
+
+## Assistance (3.0, 3.1)
+
+[ASSISTANCE.md](ASSISTANCE.md) has what each does and where it works.
+
+| Feature | Seen in | Checked |
+|---|---|---|
+| A third side, `Alt+3`; off until it's turned on; a key turns it on and off anywhere; the emergency stop too; off while a blocked game runs | asked for | T, U |
+| Profiles per program, the first that fits counts; presets | Synapse, G HUB | T, U |
+| **SOCD** for any pairs: last, first, neither, one always wins; comes back or not | Razer Snap Tap, Wootility | T, L (order measured) |
+| One at a time, short overlaps cut, pressed together, longer taps, held through gaps | asked for; Wootility | T |
+| Double presses, brushes (slow keys), overlap keys | Windows' filter keys; Trewin & Pain | T |
+| Hold becomes toggle and back, drag lock, next key only, capitals for one word, tap or hold safe while typing | Xbox Accessibility Guideline 107; Kanata, QMK; PowerToys | T |
+| One-handed keyboard | Half-QWERTY (Matias, MacKenzie, Buxton) | T |
+| Repeating, same place on every layout, keys off, stuck keys, let through | asked for | T (stuck keys: –) |
+| What it changed, in words, with counts | asked for | T, U |
+| **Steadiness**: 1€ filter, moving average, pulled string, tremor filter | Casiez, Roussel & Vogel | T |
+| Angle snapping, axis lock, hand angle | Raw Accel; Razer Synapse | T |
+| Slower when the path wobbles | Angle Mouse (Wobbrock and others) | T |
+| Precision while held, soft landing, aim help without targets | asked for | T |
+| **Slowdown over targets**, from the crosshair's colour; only games confirmed as played alone or with friends | console aim assist, without the pull | T (not in a real game) |
+| Pointer paths, bumps, still while typing | asked for | T |
+| Steady clicks | Steady Clicks (Trewin, Keates & Moffatt) | T |
+| Wheel, double clicks of a worn mouse | X-Mouse Button Control | T |
+| Monitors: sticky edges, going round, same speed | Little Big Mouse, PowerToys | T (not on real monitors) |
+| Pointer kept in the game, pointer speed per program, dwell click, one-button pointer | cursor lockers; Windows' ClickLock; PowerToys | – |
+| **In games that read the mouse directly**: corrections that raw input reports | asked for | L (measured: raw input reports exactly what was asked for) |
+| Sensitivity help | – | – |
+| **Controller as keyboard and mouse**: sticks, triggers, SOCD, toggles, double presses, two as one, one-handed | JoyShockMapper, Steam Input, DS4Windows; Xbox Controller Assist | T (not with a real controller) |
+| Gyro pointer: DualSense, DualShock 4, Switch Pro | JoyShockMapper | T (reports made up; the scales are those others use) |
+| Try it, Measure me | Trewin's Dynamic Keyboard (suggests only) | T, U |
+| **Overview** (3.1): pause for 5 minutes, tiles, what's on, what the hand holds against what programs see, the delay added, changes as bars and a log, what to look at, quick actions | asked for | U |
+| Keys chosen on a drawn keyboard and mouse: lists, pairs and groups in colours, combinations, one key, controller buttons; or pressed | asked for | T (what a click does), U |
+| Controller bound on its picture: a part clicked or pressed, then its key; labels on the picture; sticks, triggers, a right-click menu | Steam Input, reWASD | U (not with a real controller) |
+| **Raw input for old games**: one count, one pixel while the game is in front; exact division; a guess of what it reads; Windows' high DPI setting, asked for and taken away | asked for | T (the division; the setting under a test key), U (not with a real game) |
 
 ## Not included
 
-Anything that hides from anti-cheat, opposite-direction (SOCD) automation, kernel drivers, onboard device memory,
-lighting, and cloud sync.
+Anything that hides from anti-cheat, aiming, firing or turning by itself, recoil, kernel drivers or any other driver,
+a virtual controller, onboard device memory, lighting, and cloud sync. (SOCD is in Assistance since 3.0.)

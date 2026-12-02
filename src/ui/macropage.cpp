@@ -19,6 +19,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 #include "core/defs.h"
@@ -29,6 +30,7 @@
 #include "ui/access.h"
 #include "ui/autopages.h"
 #include "ui/custom.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 
 namespace {
@@ -37,6 +39,7 @@ enum { IdRole = Qt::UserRole, FolderRole };
 class MacroTree : public QTreeWidget {  // drag macros into folders
 public:
     std::function<void(const QStringList &, const QString &)> moved;
+    std::function<QString()> open;   // the macro in the editor
     QStringList ids() const {
         QStringList l;
         for (QTreeWidgetItem *i : selectedItems())
@@ -45,6 +48,27 @@ public:
     }
 
 protected:
+    // Resting on a macro tells only what its row doesn't: the note, or a name that is cut off. Nothing for the open
+    // one, whose name and note are in the editor already, so a click is never followed by a box saying it again.
+    bool viewportEvent(QEvent *e) override {
+        if (e->type() != QEvent::ToolTip) return QTreeWidget::viewportEvent(e);
+        auto *he = static_cast<QHelpEvent *>(e);
+        QTreeWidgetItem *i = itemAt(he->pos());
+        const QString id = i ? i->data(0, IdRole).toString() : QString();
+        QString tip;
+        if (i && !(open && id == open())) {
+            tip = i->toolTip(0);
+            const QRect r = visualItemRect(i);
+            if (tip.isEmpty() && fontMetrics().horizontalAdvance(i->text(0)) + qMax(iconSize().width(), 16) + 12 > r.width()) tip = i->text(0);
+        }
+        if (tip.isEmpty()) {
+            QToolTip::hideText();
+        } else {
+            const QRect r = visualItemRect(i);
+            QToolTip::showText(he->globalPos(), tip, viewport(), QRect(0, r.top(), viewport()->width(), r.height()));
+        }
+        return true;
+    }
     void dragMoveEvent(QDragMoveEvent *e) override {
         QTreeWidget::dragMoveEvent(e);
         QTreeWidgetItem *i = itemAt(e->position().toPoint());
@@ -107,6 +131,7 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     m_tree->setAcceptDrops(true);
     m_tree->setDragDropMode(QAbstractItemView::DragDrop);
     m_tree->setDropIndicatorShown(true);
+    tree->open = [d = m_doc] { return d->id(); };
     tree->moved = [this](const QStringList &ids, const QString &folder) {
         for (const QString &id : ids)
             if (Macro *m = lib()->macro(id)) m->folder = folder;
@@ -491,7 +516,7 @@ void MacroPage::refreshTree() {
         i->setText(1, column == QLatin1String("plays") ? (m.runs ? QStringLiteral("%1×").arg(m.runs) : QString()) : column == QLatin1String("actions") ? QString::number(m.actions.size()) : column == QLatin1String("none") ? QString() : key);
         i->setForeground(1, Theme::TEXT_DIM);
         i->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-        i->setToolTip(0, m.note.isEmpty() ? m.name : m.note);
+        i->setToolTip(0, m.note.simplified());   // a long name shows whole when it's cut off: MacroTree
         i->setData(0, Qt::AccessibleTextRole, m.name + (m.on ? QString() : QStringLiteral(", off")) + (run ? QStringLiteral(", running") : QString()));
         i->setData(1, Qt::AccessibleTextRole, key.isEmpty() ? QStringLiteral("No hotkey") : key);
         return i;
@@ -515,12 +540,12 @@ void MacroPage::refreshTree() {
         if (m->id == current) cur = i;
     };
     if (lib()->setting(QStringLiteral("custFavs"), true).toBool() && std::any_of(all.begin(), all.end(), [](const Macro *m) { return m->favourite; })) {
-        auto *f = section(QStringLiteral("FAVOURITES"));
+        auto *f = section(QStringLiteral("Favourites"));
         for (const Macro *m : all)
             if (m->favourite) add(f, *m);
         f->setExpanded(!closed.contains(f->text(0)));
     }
-    auto *root = section(flows() ? QStringLiteral("FLOWS") : QStringLiteral("MACROS"));
+    auto *root = section(flows() ? QStringLiteral("Flows") : QStringLiteral("Macros"));
     root->setData(0, FolderRole, QString());
     root->setForeground(1, Theme::TEXT_DIM);
     root->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
@@ -823,6 +848,15 @@ void MacroPage::insertAction(const QString &type) {
     if (m_doc->play().frames)
         for (Action &a : add) a = Frames::converted(a, true, m_doc->play().fps);
     m_doc->insert(m_list->insertRow(), add, QStringLiteral("Insert ") + d->name.toLower());
+    m_inspector->showAction();
+    m_list->setFocus();
+}
+
+void MacroPage::insertMade(const Action &made) {
+    if (!m_doc->macro()) newMacro();
+    Action a = made;
+    if (m_doc->play().frames) a = Frames::converted(a, true, m_doc->play().fps);
+    m_doc->insert(m_list->insertRow(), {a}, QStringLiteral("Insert from Tools"));
     m_inspector->showAction();
     m_list->setFocus();
 }
@@ -1158,8 +1192,13 @@ void MacroPage::restoreUi(QSettings &s) {
 }
 
 void MacroPage::setTimelineVisible(bool on) {
-    if (m_panel) m_panel->setVisible(on);
-    else m_timeline->setVisible(on);
+    QWidget *panel = m_panel ? static_cast<QWidget *>(m_panel) : static_cast<QWidget *>(m_timeline);
+    // it comes up from the bottom edge and goes down over it again
+    Motion::Change slide(m_main, panel->isVisibleTo(this) != on);
+    const QRect was = panel->geometry();
+    panel->setVisible(on);
+    if (on) slide.panel(Qt::BottomEdge, [panel] { return panel->geometry(); }, true);
+    else slide.panel(Qt::BottomEdge, [was] { return was; }, false);
 }
 
 bool MacroPage::timelineVisible() const { return m_panel ? m_panel->isVisibleTo(this) : m_timeline->isVisibleTo(this); }

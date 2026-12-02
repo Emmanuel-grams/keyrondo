@@ -613,7 +613,20 @@ private:
         QVariantList args;
         // if() only evaluates the side it needs
         const bool lazy = low == QLatin1String("if");
-        if (!lit(")")) {
+        if (low == QLatin1String("default") && !dead()) {  // of a variable that there may not be yet
+            static const QRegularExpression bare(QStringLiteral("\\G\\s*([\\p{L}_][\\p{L}\\p{N}_]*)\\s*,"));
+            const auto m = bare.match(s, i);
+            if (m.hasMatch()) {
+                QVariant v;
+                try {
+                    v = env->var(m.captured(1));
+                } catch (const Error &) {
+                }
+                args.append(v);
+                i = int(m.capturedEnd());
+            }
+        }
+        if (!args.isEmpty() || !lit(")")) {
             do {
                 const bool off = lazy && !args.isEmpty() && truthy(args[0]) == (args.size() == 2);
                 if (off) ++skip;

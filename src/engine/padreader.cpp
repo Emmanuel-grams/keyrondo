@@ -347,6 +347,7 @@ void PadReader::setState(quint64 handle, Type, const Pads::State &s, qint64 us) 
     QVector<PadPress> ps;
     quint32 all = 0;
     bool diff = false;
+    int id = 0, device = 0;
     {
         QMutexLocker l(&m_lock);
         const auto it = m_pads.find(handle);
@@ -360,6 +361,7 @@ void PadReader::setState(quint64 handle, Type, const Pads::State &s, qint64 us) 
         p.i.hz = p.rate.hz();
         p.i.best = p.rate.best();
         p.i.worstMs = p.rate.worstGapMs();
+        id = p.i.id, device = p.i.device;
         for (int b = 0; b < Pads::Bits && was != is; ++b)
             if ((was ^ is) & Pads::bit(b)) ps.append({p.i.id, p.i.device, Pads::code(b), bool(is & Pads::bit(b)), us});
         for (const Pad &o : std::as_const(m_pads)) all |= o.i.pressed;
@@ -367,6 +369,7 @@ void PadReader::setState(quint64 handle, Type, const Pads::State &s, qint64 us) 
         m_all = all;
     }
     if (diff && onState) onState(all);
+    if (onFull) onFull(id, device, s, us);
     for (const PadPress &p : std::as_const(ps)) {
         if (onPress) onPress(p);
         emit press(p);

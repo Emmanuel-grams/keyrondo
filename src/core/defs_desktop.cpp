@@ -585,6 +585,7 @@ void D::desktop(Registry &r) {
         });
     add("sys.volume", "Volume", "System", "volume", {choice("do", "Do", {{"set", "Set to"}, {"change", "Change by"}, {"mute", "Mute"}, {"unmute", "Unmute"}, {"toggle", "Mute / unmute"}}), num("pct", "Volume", 50).sfx("%").range(-100, 100).when("do=set|change")}, [](J p, LibP) { return QStringLiteral("%1 %2").arg(D::pick(actionDefs(), "sys.volume", p, "do"), lit(p, "do", "set") || lit(p, "do", "change") ? D::n(p, "pct") + QStringLiteral(" %") : QString()); },
         [](Run &run, const Action &a) {
+            if (Win::silent()) return;
             if (lit(a.p, "do", "set") || lit(a.p, "do", "change")) Win::setVolume(run.num(a.p, "pct"), lit(a.p, "do", "change"));
             else Win::setMute(lit(a.p, "do", "mute") ? 1 : lit(a.p, "do", "unmute") ? 0 : 2);
         });
@@ -598,6 +599,6 @@ void D::desktop(Registry &r) {
                 if (v.toString() != QLatin1String("yes")) throw StopRun{};
             }
             QString err;
-            if (!Win::power(w, &err)) throw RunError{err};
+            if (!Win::silent() && !Win::power(w, &err)) throw RunError{err};
         });
 }

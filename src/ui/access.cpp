@@ -228,7 +228,7 @@ AccessDialog::AccessDialog(FormContext *c, QWidget *parent) : QDialog(parent), m
     Library *lib = c->lib;
     auto *l = new QVBoxLayout(this);
     l->setSpacing(10);
-    auto *tabs = new QTabWidget;
+    auto *tabs = m_tabs = new QTabWidget;
     tabs->setDocumentMode(true);
     tabs->tabBar()->setObjectName(QStringLiteral("innerTabs"));
     tabs->tabBar()->setDrawBase(false);
@@ -251,7 +251,11 @@ AccessDialog::AccessDialog(FormContext *c, QWidget *parent) : QDialog(parent), m
         f->addRow(label, w);
         Access::name(w, label);
     };
-    auto hint = [&](const QString &t) { f->addRow(QString(), Theme::dim(t, true)); };
+    auto hint = [&](const QString &t) {  // right under what it explains; the room is before the next setting
+        QLabel *h = Theme::dim(t, true);
+        h->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        f->addRow(QString(), h);
+    };
     using Choices = QVector<QPair<QString, QString>>;
     auto combo = [&](const QString &label, const Choices &cs, const QString &now, const std::function<void(const QString &)> &set) {
         auto *b = new QComboBox;
@@ -356,6 +360,20 @@ AccessDialog::AccessDialog(FormContext *c, QWidget *parent) : QDialog(parent), m
         emit m_c->engine->wantRestart();
     });
     store();
+}
+
+// Every page as high as its wrapped hints really are at the width they got, the highest for all: the size stays when the
+// tab changes. Before it can be seen, so it doesn't jump.
+void AccessDialog::showEvent(QShowEvent *e) {
+    int need = 0;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (QWidget *p = m_tabs->widget(i); p && p->layout()) need = qMax(need, p->layout()->totalHeightForWidth(m_tabs->width()));
+    const int stack = m_tabs->height() - m_tabs->tabBar()->sizeHint().height();
+    if (need > stack) {
+        m_tabs->setMinimumHeight(m_tabs->tabBar()->sizeHint().height() + need);
+        layout()->activate();  // grows now, not after it is seen
+    }
+    QDialog::showEvent(e);
 }
 
 void AccessDialog::store() {

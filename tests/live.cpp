@@ -2,6 +2,8 @@
 // Presses F21 to F24 and nothing else, only while its own window is in front; macros and settings of its own.
 //   eglive
 #include <QApplication>
+#include <QCheckBox>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -9,11 +11,13 @@
 
 #include "core/defs.h"
 #include "core/model.h"
+#include "engine/assistant.h"
 #include "engine/engine.h"
 #include "ui/access.h"
 #include "ui/bindpage.h"
 #include "ui/mainwindow.h"
 #include "ui/theme.h"
+#include "ui/tools.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -31,10 +35,18 @@ struct Count : Output {
 
 struct Window : QObject {  // what the window itself gets
     int got = 0;
-    bool eventFilter(QObject *, QEvent *e) override {
-        if (e->type() == QEvent::KeyPress) {
-            const quint32 vk = static_cast<QKeyEvent *>(e)->nativeVirtualKey();
-            got += vk >= VK_F21 && vk <= VK_F24;
+    QStringList seen;                // "+21", "-22", with Assistance
+    QVector<qint64> at;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        // once, where it arrives first: it's handed on to the parents as well
+        if ((e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) && (!QApplication::focusWidget() || o == QApplication::focusWidget())) {
+            const auto *k = static_cast<QKeyEvent *>(e);
+            const quint32 vk = k->nativeVirtualKey();
+            if (vk >= VK_F21 && vk <= VK_F24 && !k->isAutoRepeat()) {
+                got += e->type() == QEvent::KeyPress;
+                seen << (e->type() == QEvent::KeyPress ? QStringLiteral("+") : QStringLiteral("-")) + QString::number(vk - VK_F21 + 21);
+                at << Clock::us();
+            }
         }
         return false;
     }
@@ -63,6 +75,23 @@ static void send(int f, bool down) {
     SendInput(1, &i, sizeof i);
 }
 
+// as if by hand, for Assistance (EG_ASSIST_TEST)
+static qint64 hand(int f, bool down) {
+    if (!ours()) {
+        qInfo("lost the front: stopped");
+        std::exit(3);
+    }
+    INPUT i{};
+    i.type = INPUT_KEYBOARD;
+    i.ki.wVk = WORD(VK_F21 + f - 21);
+    i.ki.wScan = WORD(f == 24 ? 0x76 : 0x6C + f - 21);
+    i.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+    i.ki.dwExtraInfo = 0x7E57;
+    const qint64 t = Clock::us();
+    SendInput(1, &i, sizeof i);
+    return t;
+}
+
 static void press(int f, int hold = 80) {
     if (!ours()) {
         qInfo("lost the front: stopped");
@@ -75,7 +104,9 @@ static void press(int f, int hold = 80) {
 }
 
 int main(int argc, char **argv) {
+    qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     qputenv("EG_NO_XINPUT", "1");
+    qputenv("EG_ASSIST_TEST", "1");
     QUERY_USER_NOTIFICATION_STATE st;
     SHQueryUserNotificationState(&st);
     if (st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_BUSY) return qInfo("something is full screen: not now"), 2;
@@ -131,6 +162,21 @@ int main(int argc, char **argv) {
     QTest::qWait(400);
     if (!ours()) return qInfo("the window didn't come to the front"), 2;
     qInfo("window in front: %d; hook in: %d", w.isActiveWindow(), e.hook().working());
+    {  // nothing paints while nothing changes: a repaint loop once kept a core busy, on the screen only
+        struct Paints : QObject {
+            int n = 0;
+            bool eventFilter(QObject *, QEvent *ev) override {
+                if (ev->type() == QEvent::Paint) ++n;
+                return false;
+            }
+        } paints;
+        QTest::qWait(300);
+        app.installEventFilter(&paints);
+        QTest::qWait(800);
+        app.removeEventFilter(&paints);
+        qInfo("painted while idle: %d", paints.n);
+        CHECK(paints.n < 10);
+    }
     Window got;
     app.installEventFilter(&got);
 
@@ -204,11 +250,146 @@ int main(int argc, char **argv) {
     press(21);
     CHECK(count->keys == ran + 3);       // and work again
 
+    // ---- the check on the Automation side
+    w.setPage(QStringLiteral("flows"));
+    w.setPage(QStringLiteral("devices"));
+    CHECK(w.automation());
+    dp->show(1);
+    QTest::qWait(60);
+    dp->keys()->setRunning(true);
+    QTest::qWait(200);
+    const int rowsBefore = rows->topLevelItemCount();
+    press(22);
+    QTest::qWait(250);
+    CHECK(rows->topLevelItemCount() == rowsBefore + 1 && rows->topLevelItem(0)->text(1) == QLatin1String("F22") && rows->topLevelItem(0)->text(2) == Device::software().name);
+    dp->keys()->setRunning(false);
+    QTest::qWait(100);
+
     // ---- the list of devices
     dp->show(0);
     QTest::qWait(150);
     press(21);
     CHECK(count->keys == ran + 6);
+
+    // ---- Assistance with the real hook: SOCD on F21 and F22
+    {
+        // no macros that need to know the keyboard: with raw input of the keyboard on, Windows leaves out the hook of a program
+        // whose own window is in front, and Assistance with it
+        lib.macros.clear();
+        e.rebuild();
+        w.setPage(QStringLiteral("macros"));   // the list of devices reads raw input as well
+        QTest::qWait(250);
+        // without Assistance first: how long a key takes to the window
+        QVector<qint64> plain;
+        for (int i = 0; i < 5; ++i) {
+            got.seen.clear(), got.at.clear();
+            const qint64 t = hand(23, true);
+            QTest::qWait(40);
+            if (!got.at.isEmpty()) plain << got.at[0] - t;
+            hand(23, false);
+            QTest::qWait(40);
+        }
+        Assist::Settings s = e.assistant()->settings();
+        s.on = true;
+        s.told = true;
+        s.profiles[0].f = QJsonObject{{"socd", QJsonObject{{"on", true}, {"pairs", "F21 F22"}, {"mode", "last"}, {"back", true}}}};
+        e.assistant()->setSettings(s);
+        QTest::qWait(100);
+        CHECK(e.hook().assisted());
+        QVector<qint64> socd;
+        for (int i = 0; i < 5; ++i) {
+            got.seen.clear(), got.at.clear();
+            hand(21, true);
+            QTest::qWait(40);
+            const qint64 t = hand(22, true);
+            QTest::qWait(40);
+            if (got.at.size() >= 3) socd << got.at[2] - t;   // F22 arriving, after F21 was let go
+            hand(22, false);
+            QTest::qWait(40);
+            hand(21, false);
+            QTest::qWait(60);
+            if (i == 0) {
+                QStringList said;
+                for (const Assist::Note &n : e.assistant()->notes()->take()) said << Assist::noteText(n);
+                qInfo("        Assistance said: %s", qPrintable(said.join(QStringLiteral(" | "))));
+                qInfo("        the window got: %s", qPrintable(got.seen.join(QLatin1Char(' '))));
+                CHECK(got.seen.join(QLatin1Char(' ')) == QLatin1String("+21 -21 +22 -22 +21 -21"));
+            }
+        }
+        const auto median = [](QVector<qint64> v) { std::sort(v.begin(), v.end()); return v.isEmpty() ? -1 : v[v.size() / 2]; };
+        qInfo("        then: %s", qPrintable(got.seen.join(QLatin1Char(' '))));
+        qInfo("        to the window: %lld us without Assistance, %lld us with SOCD (median of 5)", median(plain), median(socd));
+        CHECK(socd.size() == 5 && median(socd) < median(plain) + 3000);
+        // off again: both go through, as they are
+        e.assistant()->setOn(false);
+        QTest::qWait(80);
+        CHECK(!e.hook().assisted());
+        got.seen.clear();
+        hand(21, true), QTest::qWait(30), hand(22, true), QTest::qWait(30), hand(22, false), QTest::qWait(30), hand(21, false), QTest::qWait(60);
+        CHECK(got.seen.join(QLatin1Char(' ')) == QLatin1String("+21 +22 -22 -21"));
+    }
+
+    // ---- the key tester: until it's stopped, keeping the keys from the window or letting them through
+    {
+        auto *tp = w.findChild<ToolsPage *>();
+        w.setPage(QStringLiteral("tools"));
+        tp->select(QStringLiteral("keys"));
+        QTest::qWait(150);
+        Tool *kt = tp->tool(QStringLiteral("keys"));
+        auto *log = kt->findChild<QTreeWidget *>(QStringLiteral("keyLog"));
+        auto *go = kt->findChild<QPushButton *>(QStringLiteral("keyStart"));
+        QCheckBox *keep = nullptr;
+        for (auto *c : kt->findChildren<QCheckBox *>())
+            if (c->text().startsWith(QLatin1String("Keep the keys"))) keep = c;
+        CHECK(log && go && keep && keep->isChecked());
+        if (log && go && keep) {
+            const auto line = [&](int i) {
+                QStringList l;
+                for (int c = 0; c < log->columnCount(); ++c) l << log->topLevelItem(i)->text(c);
+                return l.join(QStringLiteral(" | "));
+            };
+            const int keys = count->keys;
+            got.seen.clear();
+            CHECK(toolKeyTesterRun(kt, true));
+            QTest::qWait(60);
+            press(21, 150);
+            press(22, 60);
+            QTest::qWait(150);
+            for (int i = log->topLevelItemCount() - 1; i >= 0; --i) qInfo("        %s", qPrintable(line(i)));
+            CHECK(log->topLevelItemCount() == 4);
+            if (log->topLevelItemCount() == 4) {   // the newest on top
+                const QTreeWidgetItem *d21 = log->topLevelItem(3), *u21 = log->topLevelItem(2), *u22 = log->topLevelItem(0);
+                CHECK(d21->text(1) == QLatin1String("F21") && d21->text(3) == QLatin1String("down") && d21->text(9) == QLatin1String("kept"));
+                CHECK(u21->text(1) == QLatin1String("F21") && u21->text(3) == QLatin1String("up") && u21->text(4).chopped(3).toInt() >= 130);
+                CHECK(u22->text(1) == QLatin1String("F22") && u22->text(6) == QLatin1String("0x85") && u22->text(7) == QLatin1String("0x06d"));
+            }
+            CHECK(got.seen.isEmpty() && count->keys == keys);   // neither the window nor the macros got them
+            // the emergency stop stops it, though the keys are kept: F24 is the stop for a moment
+            lib.setSetting(QStringLiteral("hkPanic"), QStringLiteral("F24"));
+            e.rebuild();
+            QSignalSpy stopped(&e, &Engine::panicked);
+            press(24, 60);
+            QTest::qWait(150);
+            CHECK(stopped.size() == 1 && go->text() == QLatin1String("Start"));
+            lib.setSetting(QStringLiteral("hkPanic"), QStringLiteral("Ctrl+Alt+Esc"));
+            e.rebuild();
+            // let through: the window gets them as well
+            keep->setChecked(false);
+            const int before = log->topLevelItemCount();
+            got.seen.clear();
+            CHECK(toolKeyTesterRun(kt, true));
+            QTest::qWait(60);
+            press(23, 60);
+            QTest::qWait(200);
+            for (int i = log->topLevelItemCount() - before - 1; i >= 0; --i) qInfo("        %s", qPrintable(line(i)));
+            CHECK(log->topLevelItemCount() == before + 2 && log->topLevelItem(0)->text(1) == QLatin1String("F23") && log->topLevelItem(0)->text(9) == QLatin1String("passed on"));
+            CHECK(got.seen.join(QLatin1Char(' ')) == QLatin1String("+23 -23"));
+            toolKeyTesterRun(kt, false);
+            CHECK(go->text() == QLatin1String("Start"));
+            keep->setChecked(true);
+        }
+        w.setPage(0);
+    }
 
     app.removeEventFilter(&got);
     w.hide();

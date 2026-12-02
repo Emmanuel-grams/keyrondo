@@ -47,6 +47,8 @@ public:
     // What has changed, on the reader's thread: which are pressed on all of them together, and each single press.
     std::function<void(quint32 all)> onState;
     std::function<void(const PadPress &p)> onPress;
+    // Every report, with sticks and triggers: for Assistance.
+    std::function<void(int id, int device, const Pads::State &s, qint64 us)> onFull;
 
     // Tests: a report as if it came from the device `handle`
     void feed(quint64 handle, Pads::Type t, const QByteArray &report, int longest, qint64 us);

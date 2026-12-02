@@ -44,6 +44,7 @@ public:
     void stepOnce();
     void showInsert();
     void insertAction(const QString &type);
+    void insertMade(const Action &a);   // one made elsewhere, such as in Tools: after what's selected
     void importFiles(QStringList files = {});
     void exportMacros();
     void exportAhk();

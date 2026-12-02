@@ -4,12 +4,13 @@
 
 <h1 align="center">Keyrondo</h1>
 
-<p align="center">Macros for games. Automation for everything else.<br>A fast, native Windows app, free and open source.</p>
+<p align="center">Macros for games. Automation for everything else. Assistance for your own input.<br>A fast, native Windows app, free and open source.</p>
 
 <p align="center">
   <a href="https://github.com/Emmanuel-grams/keyrondo/releases/latest"><b>Download the installer</b></a> ·
   <a href="docs/GAMING.md">Gaming</a> ·
   <a href="docs/AUTOMATION.md">Automation</a> ·
+  <a href="docs/ASSISTANCE.md">Assistance</a> ·
   <a href="docs/FEATURES.md">All features</a> ·
   <a href="docs/RESEARCH.md">Research</a>
 </p>
@@ -19,7 +20,8 @@
   <sub>The app itself, one minute. <a href="docs/film.mp4">With sound, and in full size</a></sub>
 </p>
 
-Keyrondo has two sides, and a switch between them at the top left.
+Keyrondo has three sides, and a switch between them at the top left. The menus are behind ☰ beside it, or press `Alt`;
+*View › Menu bar* keeps them showing. Short messages come up at the bottom of the window and go away by themselves.
 
 ## Gaming
 
@@ -28,12 +30,17 @@ Keyrondo has two sides, and a switch between them at the top left.
 - **Record** keyboard, mouse and controller triggers, then fix it: in a list, or on a **timeline** where every key is a bar you can drag.
 - **Play** once, a number of times, while a key is held, as a toggle, in press / hold / release parts, or one step per press.
   Delays don't drift, any macro stops at once, and no key ever stays stuck.
+- **524 ready-made macros** to set to your keys and add: movement, clicking, combos, fighting game motions, survival, strategy, racing and
+  flight, chat, streaming, timers, controllers, retro, easier play… [All of them](docs/LIBRARY.md)
 - **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a time, a program, a picture on the screen…
 - **Frames**: time a macro in a game's frames, also on the pictures the game really draws.
 - **Maximum speed**, with the cap for your PC and for each game found by itself.
 - **Bindings**: change what any key does, per program, with layers, turbo and tap / hold.
 - **Devices**: a macro can take its input from certain keyboards, mice or controllers only. Checks for all of them, with a
   **3D skeleton of your controller** that follows the one in your hands.
+- **Tools**: an auto clicker, what's under the pointer (copied, or put into a macro), a key tester, rollover, click speed and
+  reaction, windows kept on top, sized exactly or borderless, a stopwatch, keep awake, free hotkeys, keys on screen and an input
+  overlay for OBS.
 - **Blocked games**: while a game on your list runs, macros are off. Nothing here hides from anti-cheat.
 
 ![The check of a controller](docs/pad.png)
@@ -45,8 +52,9 @@ More: [docs/GAMING.md](docs/GAMING.md)
 ![A flow](docs/flows.png)
 
 - **Flows across programs**: Excel, Word, PowerPoint, Outlook, web pages, the windows of other programs, PDFs, files, databases, mail servers.
-- **46 recipes**, half of them with sample files to try them on at once: invoices from a list, matching the bank with the books, checking
-  supplier invoices, reports from many workbooks, payment reminders, web forms, price watching, filing documents…
+- **723 recipes**: whole jobs across programs, such as invoices from a list, matching the bank with the books or checking supplier
+  invoices, with sample files to try them on; and hundreds of small ones for the open workbook, document or presentation, texts, files,
+  PDFs, the PC, meetings, programming and creative programs. [All of them](docs/LIBRARY.md)
 - **Scripts**: AutoHotkey, PowerShell, Python, batch, VBScript, JavaScript. Edit and run them here, keep them on, or use them in
   flows with the flow's variables.
 - **Tables** as variables: filter, sort, group, join, compare, compute. More than 120 functions.
@@ -57,6 +65,27 @@ More: [docs/GAMING.md](docs/GAMING.md)
 ![Recipes](docs/recipes.png)
 
 More: [docs/AUTOMATION.md](docs/AUTOMATION.md)
+
+## Assistance
+
+![The overview of Assistance](docs/assist.png)
+
+- **Works on your own input while you use it**, for keyboard, mouse and controllers, per program, without any driver. It never aims,
+  fires or presses anything for you, and it's off until you turn it on.
+- **Keyboard**: SOCD on any keyboard, one key of a group at a time, short overlaps cut, keys pressed together, longer taps, held
+  through gaps, double presses, overlap keys, toggles, one-handed typing, keys off in games, stuck keys.
+- **Mouse**: steadiness, angle snapping, slower when the path wobbles (Angle Mouse), aim help that knows no targets, a slowdown over
+  targets for games you play alone or with friends, steady clicks, the wheel, monitors, pointer speed per program, sensitivity help.
+  In games that read the mouse directly, as corrections that raw input reports.
+- **Controller** as keyboard and mouse, with dead zones, a circle put right, 4 or 8 directions, triggers, SOCD, two controllers as one,
+  one-handed layouts and the gyro.
+- **Try it** before and after, **Measure me** suggests settings, **presets** for kinds of games, drawing, shaking hands and one hand.
+- **Overview** with what your hand holds against what programs see; keys chosen on a **drawn keyboard**; the **controller bound on
+  its picture**; **raw input for old games**: one count of the mouse is one pixel, and Windows' scaling set or taken away.
+- **Not in games that only take raw input**, such as Valorant, Counter-Strike 2 and Apex Legends, unless their corrections are taken;
+  controllers never inside games. [Where it works](docs/ASSISTANCE.md#where-it-works)
+
+More: [docs/ASSISTANCE.md](docs/ASSISTANCE.md)
 
 ## Getting it
 
@@ -105,8 +134,9 @@ The first five can be changed in *File › Settings*.
 *File › Accessibility…* (`Ctrl+U`).
 
 - **Seeing**: everything up to 2.5 times as big (pages and dialogs that don't fit get scroll bars), high contrast (by itself
-  when Windows is set to it), colours without red against green, any font, less movement, and a thick frame around what has
-  the focus. These change when Keyrondo starts again; there's a button for that.
+  when Windows is set to it), colours without red against green, any font, less movement (the window at the start, pages,
+  panels and the chosen tab's line then change at once, as they also do when Windows' animation effects are off), and a thick frame around what
+  has the focus. These change when Keyrondo starts again; there's a button for that.
 - **Messages and sound**: larger messages, elsewhere on the screen and for longer, read aloud by a Windows voice, also when a
   macro starts and ends; a sound for that; and a message when a macro plays a sound or speaks.
 - **Keys and mouse**: the keys of a hotkey one after another (by itself when Windows' sticky keys are on); press once instead
@@ -160,7 +190,8 @@ A second start hands these over to the copy that is already running.
 ## Good to know
 
 - **Games:** many online games forbid macros, and some kick or ban for them. Check a game's rules first, and see *Blocked
-  games*. Keyrondo sends ordinary Windows input and does nothing to hide it.
+  games*. Keyrondo sends ordinary Windows input and does nothing to hide it. The same goes for Assistance: SOCD, aim help and the
+  slowdown over targets are against the rules of many competitive games, and Assistance is off while a blocked game runs.
 - **Administrator windows** can't be reached by ordinary programs. The status bar says so when one is in front; use
   *File › Restart as administrator*.
 - **Recording records everything you type**, passwords too. Nothing is saved until the recording ends, and nothing
@@ -195,7 +226,7 @@ C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake a
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 2.0.1 -Notes "What changed"
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.0 -Notes "What changed"
 ```
 
 The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
@@ -205,11 +236,12 @@ antivirus may ask about it the first time.
 src/core     keys, expressions, the macro model, what every action is and does
 src/engine   hooks, sending input, timing, the interpreter, triggers, screen, windows
 src/auto     the Automation side: Office, browser, window elements, tables, PDF, scripts, recipes
+src/assist   Assistance: its filters for keys, pointer, wheel and controllers, without Windows, tested with made-up input
 src/ui       EG Player's theme, pages, editors, accessibility
-tests        engine tests (fake output, nothing is really pressed), UI checks, eglive (a real window in front and real hooks;
+tests        engine tests (fake output, nothing is really pressed), egassist (Assistance), UI checks, eglive (a real window in front and real hooks;
              presses only F21 to F24), egauto (Excel, Word, a browser and scripts
              on files of its own) and egfilm, which makes the film
-tools        padconvert makes assets/pads out of the models in models/original
+tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json
 ```
 
 ## Licence

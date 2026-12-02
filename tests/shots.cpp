@@ -5,6 +5,7 @@
 #include <cmath>
 #include <QDialog>
 #include <QDir>
+#include <QLabel>
 #include <QFile>
 #include <QScreen>
 #include <QJsonDocument>
@@ -29,6 +30,25 @@
 #include "ui/overlay.h"
 #include "ui/speed.h"
 #include "ui/theme.h"
+#include "engine/assistant.h"
+#include "core/pad.h"
+#include "ui/keypick.h"
+#include "ui/padbind.h"
+#include "ui/padview.h"
+#include "ui/tools.h"
+#include "ui/motion.h"
+#include "ui/timeline.h"
+#include "ui/widgets.h"
+#include <QAction>
+#include <QMenuBar>
+#include <QTreeWidget>
+#include <QHelpEvent>
+#include <QToolTip>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 
 struct Quiet : Output {
     void key(Keys::Code, bool) override {}
@@ -49,7 +69,30 @@ static int failures = 0;
         } \
     } while (0)
 
+// the windows of this program that can be seen, but the main one
+static QStringList nativeWindows(HWND except) {  // Windows' own empty ones (the input indicator) don't count
+    QStringList out;
+    struct Ctx { HWND except; QStringList *out; } ctx{except, &out};
+    EnumWindows([](HWND h, LPARAM p) -> BOOL {
+        auto *c = reinterpret_cast<Ctx *>(p);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        RECT box{};
+        GetWindowRect(h, &box);
+        if (pid != GetCurrentProcessId() || h == c->except || !IsWindowVisible(h) || box.right - box.left < 2 || box.bottom - box.top < 2) return TRUE;
+        wchar_t cls[128] = {}, title[128] = {};
+        GetClassNameW(h, cls, 128);
+        GetWindowTextW(h, title, 128);
+        RECT r{};
+        GetWindowRect(h, &r);
+        *c->out << QStringLiteral("%1 '%2' %3x%4 at %5,%6").arg(QString::fromWCharArray(cls), QString::fromWCharArray(title)).arg(r.right - r.left).arg(r.bottom - r.top).arg(r.left).arg(r.top);
+        return TRUE;
+    }, LPARAM(&ctx));
+    return out;
+}
+
 int main(int argc, char **argv) {
+    qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     qputenv("EG_NO_XINPUT", "1");
     QApplication app(argc, argv);
     const QString dir = QString::fromLocal8Bit(argc > 1 ? argv[1] : ".");
@@ -133,12 +176,15 @@ int main(int argc, char **argv) {
     e.setOutput(std::make_unique<Quiet>());
     e.start(false);
     MainWindow w(&lib, &e, false);
-    w.setAttribute(Qt::WA_DontShowOnScreen);
+    if (!qEnvironmentVariableIsSet("EG_SHOW")) w.setAttribute(Qt::WA_DontShowOnScreen);  // EG_SHOW: really on a screen (run it on a desktop of its own)
     w.resize(1440, 900);
     w.show();
     auto shot = [&](const char *name, QWidget *x = nullptr) {
         QTest::qWait(120);
         (x ? x : &w)->grab().save(dir + QLatin1Char('/') + QString::fromLatin1(name) + QStringLiteral(".png"));
+        for (QLabel *l : (x ? x : &w)->findChildren<QLabel *>())   // a label that wraps is as tall as its words need
+            if (l->isVisible() && l->wordWrap() && !l->text().isEmpty() && l->height() + 1 < l->heightForWidth(l->width()))
+                ++failures, qWarning("FAILED: a label cut short in %s, %d of %d px: %s", name, l->height(), l->heightForWidth(l->width()), qPrintable(l->text().left(70)));
     };
     MacroPage *mp = w.macros();
     Document *d = mp->doc();
@@ -941,10 +987,26 @@ int main(int argc, char **argv) {
         };
         w.setPage(0);
         CHECK(!w.automation());
-        CHECK(shown() == QLatin1String("Macros Bindings Text Tools Activity Devices"));
+        CHECK(shown() == QLatin1String("Macros Ready-made Bindings Text Tools Activity Devices"));
         w.setSide(true);
         CHECK(w.automation());
-        CHECK(shown() == QLatin1String("Flows Recipes Scripts Data Runs Text Activity"));
+        CHECK(shown() == QLatin1String("Flows Recipes Scripts Data Runs Text Activity Devices"));
+        // the devices and their checks belong to both sides, and stay on the one they're opened from
+        w.setPage(QStringLiteral("devices"));
+        CHECK(w.automation() && tabs->tabText(tabs->currentIndex()) == QLatin1String("Devices") && tabs->tabToolTip(tabs->currentIndex()).endsWith(QLatin1String("(Ctrl+8)")));
+        w.devices()->show(1);
+        shot("63-devices-automation");
+        w.devices()->keys()->setRunning(true);
+        QTest::qWait(40);
+        CHECK(w.devices()->keys()->running());
+        w.setPage(QStringLiteral("flows"));
+        CHECK(w.automation() && !w.devices()->keys()->running());
+        w.setPage(QStringLiteral("devices"));
+        w.setSide(false);
+        CHECK(!w.automation() && tabs->tabText(tabs->currentIndex()) == QLatin1String("Devices") && tabs->tabToolTip(tabs->currentIndex()).endsWith(QLatin1String("(Ctrl+7)")));
+        w.setSide(true);
+        w.devices()->show(0);
+        w.setPage(QStringLiteral("flows"));
         CHECK(tabs->tabText(tabs->currentIndex()) == QLatin1String("Flows"));
         const int before = int(lib.macros.size());
         CHECK(w.recipePage()->addRecipe(QStringLiteral("invoices"), false));
@@ -997,6 +1059,27 @@ int main(int argc, char **argv) {
         }
         w.setPage(QStringLiteral("recipes"));
         shot("33-recipes");
+        {  // hundreds of them can be found, set and added
+            RecipePage *rp = w.recipePage();
+            const int all = rp->shownCount();
+            CHECK(all >= 600);
+            rp->search()->setText(QStringLiteral("pdf word"));
+            QTest::qWait(60);
+            CHECK(rp->shownCount() > 0 && rp->shownCount() < 60);
+            shot("33b-recipes-search");
+            rp->search()->setText(QStringLiteral("no such thing at all"));
+            QTest::qWait(40);
+            CHECK(rp->shownCount() == 0);
+            rp->search()->clear();
+            const Recipe *r = nullptr;
+            for (const Recipe *x : ready(QStringLiteral("auto")))
+                if (x->name == QLatin1String("Only some rows")) r = x;
+            CHECK(r);
+            if (r) {
+                rp->choose(r->id);
+                shot("33c-recipe-settings");
+            }
+        }
         w.setPage(QStringLiteral("scripts"));
         shot("34-scripts-empty");
         w.scriptPage()->add(QStringLiteral("ahk2"), QStringLiteral("Hotkeys"), QStringLiteral("#Requires AutoHotkey v2\n#SingleInstance Force\n\n; Ctrl+Alt+D types today's date\n^!d::SendText(FormatTime(, \"yyyy-MM-dd\"))\n\n::mfg::Kind regards\n\n^!Space:: {\n    WinSetAlwaysOnTop(-1, \"A\")\n    ToolTip(\"On top\")\n    SetTimer(() => ToolTip(), -1200)\n}\n"), true);
@@ -1031,6 +1114,43 @@ int main(int argc, char **argv) {
                 CHECK(!Theme::glyph(def.icon).isEmpty());
             }
         for (const Recipe &r : recipes()) CHECK(!Theme::glyph(r.icon).isEmpty());
+        {  // the library: pictures, colours, and what the check says
+            QSet<QString> names;
+            int told = 0;
+            for (const Recipe &r : library()) {
+                CHECK(!Theme::glyph(r.icon).isEmpty());
+                if (Theme::category(r.cat) == Theme::TEXT_DIM) qWarning("no colour: %s", qPrintable(r.cat));
+                CHECK(Theme::category(r.cat) != Theme::TEXT_DIM);
+                CHECK(!names.contains(r.side + r.name));
+                names.insert(r.side + r.name);
+                if (r.side != QLatin1String("auto")) continue;
+                Macro m = readyMacro(r);
+                m.id = newId();
+                m.name = r.name;
+                for (const Finding &f : FlowCheck::check(m, &lib)) {
+                    if (f.level == Finding::Hint) continue;
+                    // what is only there once it's yours: a file, a program, a password
+                    if (f.text.contains(QLatin1String("password")) || f.text.contains(QLatin1String("isn't installed")) || f.text.contains(QLatin1String("isn't there")) || f.text.contains(QLatin1String("doesn't exist"))) continue;
+                    if (++told < 40) qWarning("%s › %s: %s", qPrintable(r.cat), qPrintable(r.name), qPrintable(f.text));
+                    ++failures;
+                }
+            }
+            for (const Recipe &r : recipes()) CHECK(!names.contains(QStringLiteral("auto") + r.name));
+            // some of each kind in the editor
+            int k = 0;
+            for (const Recipe &r : library()) {
+                if (++k % 9) continue;
+                Macro m = readyMacro(r);
+                m.id = newId();
+                m.name = lib.uniqueName(r.name);
+                lib.macros.append(m);
+                MacroPage *p = m.flow() ? w.flows() : w.macros();
+                p->open(m.id);
+                for (int i = 0; i < p->doc()->actions().size(); i += 2) p->list()->select({p->doc()->actions()[i].uid});
+                p->open({});
+                lib.macros.removeLast();
+            }
+        }
         // every recipe's action is drawn and can be changed
         for (const Recipe &r : recipes()) {
             Macro m = r.make();
@@ -1052,6 +1172,37 @@ int main(int argc, char **argv) {
         lib.touch();
         w.setSide(false);
         CHECK(!w.automation());
+        {  // the gaming ones
+            w.setPage(QStringLiteral("ready"));
+            QTest::qWait(60);
+            CHECK(w.readyPage()->shownCount() >= 500);
+            shot("60-ready");
+            const Recipe *r = nullptr;
+            for (const Recipe *x : ready(QStringLiteral("game")))
+                if (x->name == QLatin1String("Run in bursts")) r = x;
+            CHECK(r);
+            if (r) {
+                w.readyPage()->choose(r->id);
+                shot("61-ready-settings");
+                const int n = int(lib.macros.size());
+                CHECK(w.readyPage()->addRecipe(r->id, false, {{"hotkey", "F23"}, {"run", "Up"}}));
+                CHECK(lib.macros.size() == n + 1 && lib.macros.last().side.isEmpty() && lib.macros.last().folder == QLatin1String("Movement") && lib.macros.last().triggers.first().on);
+                CHECK(w.macros()->doc()->id() == lib.macros.last().id);
+                // a key one writes with only where it's wanted
+                CHECK(w.readyPage()->addRecipe(r->id, false, {{"hotkey", "C"}}));
+                CHECK(!lib.macros.last().triggers.first().on);
+                CHECK(w.readyPage()->addRecipe(r->id, false, {{"hotkey", "C"}, {"only", "exe:game.exe"}}));
+                CHECK(lib.macros.last().triggers.first().on && lib.macros.last().constraints.size() == 1);
+                // the same key again: it stays off
+                CHECK(w.readyPage()->addRecipe(r->id, false, {{"hotkey", "F23"}}));
+                CHECK(!lib.macros.last().triggers.first().on);
+                shot("62-ready-added");
+                w.macros()->open({});
+                lib.macros.resize(n);
+                lib.touch();
+            }
+            w.setPage(0);
+        }
         CHECK(tabs->tabText(tabs->currentIndex()) == QLatin1String("Macros"));
         // only one of them
         lib.setSetting(QStringLiteral("custSides"), QStringLiteral("auto"));
@@ -1064,10 +1215,231 @@ int main(int argc, char **argv) {
         open("Key combo");
     }
 
+    // ---- Assistance: a third side
+    {
+        auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
+        const auto shown = [&] {
+            QStringList l;
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->isTabVisible(i)) l << tabs->tabText(i);
+            return l.join(QLatin1Char(' '));
+        };
+        Assistant *as = e.assistant();
+        CHECK(!as->on());
+        w.setAssistSide();
+        CHECK(w.assisting() && !w.automation());
+        CHECK(shown() == QLatin1String("Overview Keyboard Mouse Controller Try it Profiles Activity Devices"));
+        CHECK(tabs->tabText(tabs->currentIndex()) == QLatin1String("Overview"));
+        CHECK(tabs->tabToolTip(tabs->currentIndex()).endsWith(QLatin1String("(Ctrl+1)")));
+        // a profile for a game, from a preset
+        AssistModel *am = w.assistModel();
+        am->edit([](Assist::Settings &s) {
+            Assist::Profile g;
+            g.id = QStringLiteral("game");
+            g.name = QStringLiteral("Platformer");
+            g.apps = {QStringLiteral("game.exe")};
+            g.f = Assist::withPreset({}, Assist::presets()[1]);
+            s.profiles.append(g);
+            s.on = true;
+            s.told = true;
+        });
+        as->front(QStringLiteral("game.exe"), QStringLiteral("The game"));
+        CHECK(as->active() && as->profileName() == QLatin1String("Platformer"));
+        as->notes()->put({Clock::us(), Assist::Why::Socd, Keys::fromName(QStringLiteral("A")), Keys::fromName(QStringLiteral("D")), 0});
+        as->notes()->put({Clock::us(), Assist::Why::Together, Keys::fromName(QStringLiteral("W")), Keys::fromName(QStringLiteral("D")), 4});
+        w.assistOverview()->refresh();
+        QTest::qWait(500);
+        CHECK(w.assistOverview()->onButton()->isChecked() && w.assistOverview()->log()->count() == 2);
+        CHECK(!w.assistOverview()->liveText().isEmpty() && w.assistOverview()->profiles()->topLevelItemCount() == 2);
+        shot("70-assist-overview");
+        // the pages edit the profile that's chosen
+        am->select(1);
+        w.setPage(QStringLiteral("akeys"));
+        AssistFeatures *keys = w.assistPage(QStringLiteral("keys"));
+        CHECK(keys->isOn(QStringLiteral("socd")) && keys->current() == QLatin1String("socd"));
+        shot("71-assist-keyboard");
+        // keys chosen on a drawn keyboard
+        CHECK(keys->form()->field(QStringLiteral("pairs")) && keys->form()->field(QStringLiteral("pairs"))->findChild<KeysField *>());
+        {
+            FormContext fc{&lib, &e};
+            KeyPickDialog pick(&fc, Assist::Choice::Mode::Pairs, QStringLiteral("A D"), QStringLiteral("Opposite keys"), &w);
+            pick.setAttribute(Qt::WA_DontShowOnScreen);
+            pick.show();
+            pick.click(Keys::fromName(QStringLiteral("W")));
+            pick.click(Keys::fromName(QStringLiteral("S")));
+            CHECK(pick.text() == QLatin1String("A D; W S") && pick.groups()->count() == 2 && pick.keyboard()->marks().size() == 4);
+            shot("71b-assist-keypick", &pick);
+            KeyPickDialog combos(&fc, Assist::Choice::Mode::Combos, {}, QStringLiteral("Keys kept from the game"), &w);
+            combos.click(Keys::fromName(QStringLiteral("LAlt")));
+            combos.click(Keys::fromName(QStringLiteral("Tab")));
+            CHECK(combos.text() == QLatin1String("Alt+Tab"));
+        }
+        // ticked in the list: on, with its settings
+        QTreeWidgetItem *bounce = keys->tree()->findItems(QStringLiteral("Double presses"), Qt::MatchExactly | Qt::MatchRecursive).value(0);
+        CHECK(bounce);
+        if (bounce) bounce->setCheckState(0, Qt::Checked);
+        CHECK(as->settings().profiles[1].f.value("bounce").toObject().value("on").toBool());
+        CHECK(as->settings().profiles[1].f.value("bounce").toObject().value("ms").toDouble() == 50);
+        keys->select(QStringLiteral("bounce"));
+        CHECK(keys->current() == QLatin1String("bounce") && keys->form()->values().value("ms").toDouble() == 50);
+        keys->setOn(QStringLiteral("bounce"), false);
+        CHECK(!as->settings().profiles[1].f.value("bounce").toObject().value("on").toBool() && bounce && bounce->checkState(0) == Qt::Unchecked);
+        w.setPage(QStringLiteral("amouse"));
+        w.assistPage(QStringLiteral("mouse"))->select(QStringLiteral("aim"));
+        shot("72-assist-mouse");
+        w.assistPage(QStringLiteral("mouse"))->select(QStringLiteral("*sensitivity"));
+        shot("72b-assist-sensitivity");
+        w.assistPage(QStringLiteral("mouse"))->select(QStringLiteral("oneone"));
+        shot("72c-assist-oldgames");
+        w.setPage(QStringLiteral("apad"));
+        shot("73-assist-controller");
+        // the controller bound on its picture
+        {
+            AssistFeatures *pad = w.assistPage(QStringLiteral("pad"));
+            pad->select(QStringLiteral("padmap"));
+            PadBind *pb = pad->padBind();
+            CHECK(pb && pb->isVisible());
+            if (pb) {
+                pb->choose(Pads::A, false);
+                pb->bind(Pads::A, QStringLiteral("Space"));
+                pb->bind(Pads::RB, QStringLiteral("LButton"));
+                CHECK(pb->keyOf(Pads::A) == QLatin1String("Space") && pb->chosen() == Pads::A);
+                CHECK(as->settings().profiles[1].f.value("padmap").toObject().value("buttons").toString().contains(QLatin1String("A=Space")));
+                shot("73b-assist-padbind");
+                CHECK(pb->view()->labelShown(Pads::A));
+            }
+        }
+        w.setPage(QStringLiteral("atry"));
+        CHECK(!as->active() && as->state().startsWith(QLatin1String("Resting")));   // it rests while it's tried out
+        shot("74-assist-try");
+        w.setPage(QStringLiteral("aprof"));
+        CHECK(as->active());
+        CHECK(w.assistProfiles()->list()->count() == 2 && w.assistProfiles()->list()->currentRow() == 1);
+        shot("75-assist-profiles");
+        // the devices are on this side too, and going back to Gaming leaves it
+        w.setPage(QStringLiteral("devices"));
+        CHECK(w.assisting());
+        w.setSide(false);
+        CHECK(!w.assisting() && shown() == QLatin1String("Macros Ready-made Bindings Text Tools Activity Devices"));
+        w.setPage(QStringLiteral("aprof"));
+        CHECK(w.assisting());
+        as->setOn(false);
+        CHECK(!as->active());
+        am->select(0);
+        w.setSide(false);
+        w.setPage(0);
+    }
+
+    // ---- Tools: a list of them, and the one chosen
+    {
+        auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
+        ToolsPage *tp = w.findChild<ToolsPage *>();
+        CHECK(tp && tp->keys().size() == 19);
+        if (tp && tabs) {
+            Win::Info wi;
+            wi.title = QStringLiteral("Untitled - Notepad");
+            wi.exe = QStringLiteral("notepad.exe");
+            wi.cls = QStringLiteral("Notepad");
+            wi.rect = QRect(100, 100, 800, 600);
+            Tool *ptr = tp->tool(QStringLiteral("pointer"));
+            toolPointerSet(ptr, QPoint(640, 360), QColor(0x33, 0x66, 0x99), wi);   // held still from here: nothing of the real screen
+            w.setPage(QStringLiteral("tools"));
+            tp->select(QStringLiteral("pointer"));
+            CHECK(tp->current() == QLatin1String("pointer"));
+            CHECK(toolPointerText(ptr, QStringLiteral("pos")) == QLatin1String("640, 360"));
+            CHECK(toolPointerText(ptr, QStringLiteral("wpos")).startsWith(QLatin1String("540, 260 in ")));
+            CHECK(toolPointerText(ptr, QStringLiteral("hex")) == QLatin1String("#336699"));
+            CHECK(toolPointerText(ptr, QStringLiteral("rgb")) == QLatin1String("51, 102, 153"));
+            shot("6b-tools-pointer");
+            // into the macro that's open, after what's selected
+            open("Key combo");
+            w.setPage(QStringLiteral("tools"));
+            const int before = int(d->actions().size());
+            QPushButton *here = nullptr;
+            for (auto *b : ptr->findChildren<QPushButton *>())
+                if (b->text() == QLatin1String("Move the pointer here")) here = b;
+            CHECK(here);
+            if (here) here->click();
+            CHECK(int(d->actions().size()) == before + 1 && tabs->tabText(tabs->currentIndex()) == QLatin1String("Macros"));
+            bool put = false;
+            for (const Action &a : d->actions()) put |= a.type == QLatin1String("mouse.move") && a.p.value("x").toInt() == 640 && a.p.value("y").toInt() == 360;
+            CHECK(put);
+            d->undo()->undo();
+            CHECK(int(d->actions().size()) == before);
+            // the tests
+            w.setPage(QStringLiteral("tools"));
+            CHECK(toolRolloverVerdict({"W", "A", "S", "D"}, {"W", "A", "S"}, {"E"}) == QLatin1String("W A S D: blocked D; ghost E"));
+            CHECK(toolRolloverVerdict({"W", "A"}, {"W", "A"}, {}) == QLatin1String("W A: all came"));
+            tp->select(QStringLiteral("keys"));
+            shot("6c-tools-keytester");
+            // Esc held for two seconds stops it, though it keeps the keys (made-up events: no hooks here)
+            {
+                Tool *kt = tp->tool(QStringLiteral("keys"));
+                auto *go = kt->findChild<QPushButton *>(QStringLiteral("keyStart"));
+                const auto esc = [&](bool down) {
+                    HookEvent ev{HookEvent::Seen};
+                    ev.code = Keys::fromName(QStringLiteral("Esc"));
+                    ev.down = down;
+                    ev.index = 1;
+                    ev.us = Clock::us();
+                    emit e.watched(ev);
+                };
+                CHECK(toolKeyTesterRun(kt, true));
+                esc(true);
+                QTest::qWait(1200);
+                CHECK(go && go->text() == QLatin1String("Stop"));
+                QTest::qWait(1100);
+                CHECK(go && go->text() == QLatin1String("Start"));
+                esc(false);
+                // and a short one doesn't
+                CHECK(toolKeyTesterRun(kt, true));
+                esc(true);
+                QTest::qWait(300);
+                esc(false);
+                QTest::qWait(2000);
+                CHECK(go && go->text() == QLatin1String("Stop") && kt->findChild<QTreeWidget *>(QStringLiteral("keyLog"))->topLevelItemCount() >= 2);
+                toolKeyTesterRun(kt, false);
+            }
+            tp->select(QStringLiteral("rollover"));
+            shot("6d-tools-rollover");
+            // keys on screen: what's typed on its own isn't shown unless asked, as it may be a password
+            Tool *ks = tp->tool(QStringLiteral("shown"));
+            const auto k = [](const char *n) { return Keys::fromName(QLatin1String(n)); };
+            CHECK(toolKeysShownText(ks, k("A"), 0).isEmpty() && toolKeysShownText(ks, k("A"), Keys::Shift).isEmpty());
+            CHECK(toolKeysShownText(ks, k("C"), Keys::Ctrl | Keys::Shift) == QLatin1String("Ctrl + Shift + C"));
+            CHECK(toolKeysShownText(ks, Keys::mouse(Keys::LButton), Keys::Ctrl) == QLatin1String("Ctrl + Left click"));
+            CHECK(toolKeysShownText(ks, Keys::mouse(Keys::WheelUp), 0).isEmpty() && toolKeysShownText(ks, k("F5"), 0) == QLatin1String("F5"));
+            // free hotkeys
+            Tool *fk = tp->tool(QStringLiteral("freekeys"));
+            CHECK(toolFreeKeys(fk, QStringLiteral("Ctrl+Alt+Esc")).contains(QLatin1String("emergency stop")));
+            CHECK(toolFreeKeys(fk, QStringLiteral("Win+L")).contains(QLatin1String("locking the PC")));
+            // an exact size: of the whole window, or of its inside
+            CHECK(toolSizeTarget(quintptr(w.winId()), QSize(400, 300), false, QStringLiteral("at"), QPoint(10, 20)) == QRect(10, 20, 400, 300));
+            const QRect in = toolSizeTarget(quintptr(w.winId()), QSize(400, 300), true, QStringLiteral("at"), QPoint(10, 20));
+            CHECK(in.topLeft() == QPoint(10, 20) && in.width() >= 400 && in.height() >= 300);
+            // the ruler's edges: as far as the colour under the middle goes
+            QImage line(20, 1, QImage::Format_RGB32);
+            line.fill(Qt::black);
+            for (int x = 5; x < 15; ++x) line.setPixel(x, 0, qRgb(250, 250, 250));
+            CHECK(toolRulerReach(line, true, 8, 10) == qMakePair(3, 6));
+            // a spot watched: the share of it that changed
+            QImage a(10, 10, QImage::Format_RGB32), b(10, 10, QImage::Format_RGB32);
+            a.fill(Qt::white);
+            b.fill(Qt::white);
+            for (int y = 0; y < 5; ++y)
+                for (int x = 0; x < 5; ++x) b.setPixel(x, y, qRgb(255, 0, 0));
+            CHECK(qAbs(toolWatchChanged(a, b, 10) - 0.25) < 1e-9 && toolWatchChanged(a, a, 10) == 0.0);
+            tp->select(QStringLiteral("timer"));
+            shot("6e-tools-timer");
+            tp->select(QStringLiteral("clicker"));
+            w.setPage(0);
+        }
+    }
+
     // ---- customising: at once
     {
         auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
-        CHECK(tabs && tabs->count() == 11);
+        CHECK(tabs && tabs->count() == 18);
         const auto shown = [&] {
             QStringList l;
             for (int i = 0; i < tabs->count(); ++i)
@@ -1075,8 +1447,10 @@ int main(int argc, char **argv) {
             return l.join(QLatin1Char(' '));
         };
         w.setPage(0);
-        CHECK(shown() == QLatin1String("Macros Bindings Text Tools Activity Devices"));
+        CHECK(shown() == QLatin1String("Macros Ready-made Bindings Text Tools Activity Devices"));
         lib.setSetting(QStringLiteral("custPages"), QStringList{QStringLiteral("devices"), QStringLiteral("macros"), QStringLiteral("text")});
+        CHECK(shown() == QLatin1String("Devices Macros Ready-made Text"));  // chosen before there was that page
+        lib.setSetting(QStringLiteral("custReady"), true);
         CHECK(shown() == QLatin1String("Devices Macros Text"));
         w.setPage(4);  // hidden, but asked for
         CHECK(shown() == QLatin1String("Devices Macros Text Activity"));
@@ -1085,7 +1459,7 @@ int main(int argc, char **argv) {
         lib.setSetting(QStringLiteral("custPages"), QStringList{QStringLiteral("text")});
         CHECK(shown() == QLatin1String("Macros Text"));
         lib.setSetting(QStringLiteral("custPages"), QStringList());
-        CHECK(shown() == QLatin1String("Macros Bindings Text Tools Activity Devices"));
+        CHECK(shown() == QLatin1String("Macros Ready-made Bindings Text Tools Activity Devices"));
         w.setPage(0);
         lib.setSetting(QStringLiteral("custQuick"), QStringList{QStringLiteral("text.paste"), QStringLiteral("delay"), QStringLiteral("nonsense")});
         QTest::qWait(120);
@@ -1411,6 +1785,156 @@ int main(int argc, char **argv) {
             else CHECK(r.region.topLeft() == o + (QPointF(100, 120) * dpr).toPoint() && r.region.width() == qRound(200 * dpr) + 1);
             if (kind == Overlay::Picture) CHECK(r.image.size() == r.region.size());
         }
+    }
+
+    // ---- motion: with it on, every transition ends by itself, and what opens and closes comes back at its exact size
+    {
+        Motion::force(1);
+        auto settled = [&] {
+            for (int i = 0; i < 300 && Motion::running(); ++i) QTest::qWait(10);
+            QTest::qWait(20);
+            return Motion::running() == 0 && w.findChildren<Motion::Stage *>().isEmpty();
+        };
+        w.setPage(3);
+        CHECK(settled());
+        if (auto *tp = w.findChild<ToolsPage *>()) {
+            tp->select(QStringLiteral("rollover"));
+            CHECK(Motion::running() > 0);  // the tool comes up
+            CHECK(settled() && tp->current() == QLatin1String("rollover"));
+            tp->select(QStringLiteral("clicker"));
+            QTest::qWait(60);
+            CHECK(Motion::running() > 0);
+            QTest::keyClick(&w, Qt::Key_Shift);  // a key ends it at once
+            CHECK(Motion::running() == 0);
+        } else CHECK(false);
+        w.setPage(0);
+        CHECK(settled());
+        // opening a macro from the list shows nothing else: no window, no message
+        if (auto *tree = mp->findChild<QTreeWidget *>(QStringLiteral("browserTree"))) {
+            for (QWidget *x : QApplication::topLevelWidgets())  // what the pictures before left open
+                if (x != &w && x->isVisible()) x->hide();
+            QTest::qWait(300);
+            for (const char *name : {"Rapid fire", "Key combo", "Take a break"}) {
+                const auto found = tree->findItems(QString::fromLatin1(name), Qt::MatchExactly | Qt::MatchRecursive);
+                CHECK(!found.isEmpty());
+                if (found.isEmpty()) continue;
+                tree->scrollToItem(found.first());
+                QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(found.first()).center());
+                CHECK(settled());
+                QTest::qWait(300);
+                for (const QString &n : nativeWindows(HWND(w.winId()))) ++failures, qWarning("FAILED: opening %s showed a Windows window: %s", name, qPrintable(n));
+                for (QWidget *x : QApplication::topLevelWidgets())
+                    if (x != &w && x->isVisible()) ++failures, qWarning("FAILED: opening %s showed a window: %s '%s' %dx%d at %d,%d, parent %s", name, x->metaObject()->className(), qPrintable(x->objectName()), x->width(), x->height(), x->x(), x->y(), x->parentWidget() ? x->parentWidget()->metaObject()->className() : "none");
+                CHECK(!w.toast()->isVisible());
+                CHECK(d->macro() && d->macro()->name == QString::fromLatin1(name));
+            }
+            // resting on a row: nothing on the open macro ("Take a break") or on a short name without a note; the note
+            // of another one
+            const auto rest = [&](const char *name) {
+                const auto found = tree->findItems(QString::fromLatin1(name), Qt::MatchExactly | Qt::MatchRecursive);
+                CHECK(!found.isEmpty());
+                if (found.isEmpty()) return QString();
+                const QPoint at = tree->visualItemRect(found.first()).center();
+                QTest::mouseMove(tree->viewport(), at);
+                QHelpEvent help(QEvent::ToolTip, at, tree->viewport()->mapToGlobal(at));
+                QApplication::sendEvent(tree->viewport(), &help);
+                QTest::qWait(400);
+                QString shown;
+                for (QWidget *x : QApplication::topLevelWidgets())
+                    if (x != &w && x->isVisible()) shown = x->inherits("QLabel") ? static_cast<QLabel *>(x)->text() : QString::fromLatin1(x->metaObject()->className());
+                QToolTip::hideText();
+                QTest::qWait(300);
+                return shown;
+            };
+            if (const QString s = rest("Take a break"); !s.isEmpty()) ++failures, qWarning("FAILED: resting on the open macro showed '%s'", qPrintable(s));
+            if (const QString s = rest("Keep the window on top"); !s.isEmpty()) ++failures, qWarning("FAILED: resting on a short name showed '%s'", qPrintable(s));
+            CHECK(rest("Key combo").startsWith(QStringLiteral("Overlapping keys")));
+        } else CHECK(false);
+        // choosing a ready-made macro: its details change in place, nothing else shows
+        w.setPage(QStringLiteral("ready"));
+        CHECK(settled());
+        {
+            const auto cards = w.readyPage()->findChildren<QPushButton *>();
+            int clicked = 0;
+            for (QPushButton *b : cards) {
+                if (!b->isCheckable() || !b->isVisible() || b->isChecked() || clicked >= 3) continue;
+                QTest::mouseClick(b, Qt::LeftButton, {}, QPoint(b->width() / 2, 20));
+                CHECK(settled());
+                QTest::qWait(300);
+                ++clicked;
+                CHECK(b->isChecked());
+                for (const QString &n : nativeWindows(HWND(w.winId()))) ++failures, qWarning("FAILED: a ready-made card showed a Windows window: %s", qPrintable(n));
+                for (QWidget *x : QApplication::topLevelWidgets())
+                    if (x != &w && x->isVisible()) ++failures, qWarning("FAILED: a ready-made card showed a window: %s '%s'", x->metaObject()->className(), qPrintable(x->objectName()));
+            }
+            CHECK(clicked == 3);
+        }
+        w.setPage(0);
+        CHECK(settled());
+        // the start: the parts come up one after the other, and everything is where it was
+        {
+            const QRect central = w.centralWidget()->geometry(), list = mp->list()->geometry();
+            w.intro();
+            CHECK(Motion::running() > 0);
+            CHECK(settled());
+            CHECK(w.centralWidget()->geometry() == central && mp->list()->geometry() == list);
+            w.intro();
+            QTest::qWait(60);
+            QTest::mouseClick(mp->list()->viewport(), Qt::LeftButton, {}, QPoint(5, 5));  // a click ends it at once
+            CHECK(Motion::running() == 0);
+            // as main() does it: a fresh start plays it when the window first shows, and only then
+            w.hide();
+            w.setIntro(true);
+            w.show();
+            w.setIntro(false);
+            CHECK(Motion::running() > 0);
+            CHECK(settled());
+            CHECK(w.centralWidget()->geometry() == central && mp->list()->geometry() == list);
+            w.hide();
+            w.show();  // brought back from the notification area: it was running all along
+            CHECK(Motion::running() == 0);
+        }
+        // the timeline goes down and comes up again, to where it was
+        auto *panel = mp->findChild<TimelinePanel *>();
+        CHECK(panel && mp->timelineVisible());
+        const QRect was = panel ? panel->geometry() : QRect(), list = mp->list()->geometry();
+        mp->setTimelineVisible(false);
+        CHECK(Motion::running() > 0);
+        CHECK(settled() && !mp->timelineVisible());
+        mp->setTimelineVisible(true);
+        CHECK(settled() && mp->timelineVisible());
+        CHECK(panel && panel->geometry() == was && mp->list()->geometry() == list);
+        // the menu bar, and back
+        QAction *bar = nullptr;
+        for (QAction *a : w.findChildren<QAction *>())
+            if (a->text() == QLatin1String("Menu bar") && a->isCheckable()) bar = a;
+        CHECK(bar && !bar->isChecked());
+        if (bar) {
+            const QRect central = w.centralWidget()->geometry();
+            bar->trigger();
+            QTest::qWait(60);
+            CHECK(w.menuBar()->isVisible());
+            bar->trigger();
+            QTest::qWait(60);
+            CHECK(!w.menuBar()->isVisible() && w.centralWidget()->geometry() == central);
+        }
+        // the sides, there and back: the tabs change without a line gliding between the two rows
+        w.setSide(true);
+        CHECK(Motion::running() > 0);
+        CHECK(settled());
+        w.setSide(false);
+        CHECK(settled());
+        // a toast comes up at the bottom centre and goes when clicked
+        Toast *t = w.toast();
+        t->say(QStringLiteral("Saved"), QStringLiteral("check"));
+        QTest::qWait(400);
+        const QWidget *pw = t->parentWidget();
+        CHECK(t->isVisible() && qAbs(t->geometry().center().x() - pw->width() / 2) <= 1 && t->geometry().bottom() == pw->height() - 7);
+        QTest::mouseClick(t, Qt::LeftButton);
+        QTest::qWait(400);
+        CHECK(!t->isVisible());
+        Motion::force(-1);
+        qInfo("motion: checked");
     }
 
     // ---- forms: every definition can be edited

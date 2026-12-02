@@ -28,7 +28,9 @@
 #include "auto/script.h"
 #include "core/defs.h"
 #include "ui/access.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
+#include "ui/widgets.h"
 
 static QFont mono(double pt = 9.5) {
     QFont f(QStringLiteral("Consolas"));
@@ -127,7 +129,8 @@ RunPanel::RunPanel(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     m_vars = tree({QStringLiteral("Variable"), QStringLiteral("Kind"), QStringLiteral("Value")});
     m_vars->header()->setStretchLastSection(true);
     m_vars->setToolTip(QStringLiteral("Double-click to see all of it"));
-    s->addWidget(titled(QStringLiteral("VARIABLES"), m_vars));
+    emptyHint(m_vars, QStringLiteral("The flow's variables show here while it runs"));
+    s->addWidget(titled(QStringLiteral("Variables"), m_vars));
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(1000);
@@ -135,7 +138,8 @@ RunPanel::RunPanel(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     m_log->setStyleSheet(QStringLiteral("QPlainTextEdit { border: none; border-radius: 0; }"));
     m_log->setAccessibleName(QStringLiteral("What it said"));
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"), 13);
-    s->addWidget(titled(QStringLiteral("STEPS AND MESSAGES"), m_log, {clear}));
+    m_log->setPlaceholderText(QStringLiteral("Each step shows here while the flow runs"));
+    s->addWidget(titled(QStringLiteral("Steps and messages"), m_log, {clear}));
     s->setSizes({520, 620});
     connect(clear, &QToolButton::clicked, this, [this] {
         m_from = QDateTime::currentDateTime();
@@ -287,13 +291,16 @@ protected:
         p.setFont(f);
         p.setPen(Theme::TEXT_DIM);
         p.drawText(QRectF(14, 42, width() - 28, 68), Qt::TextWordWrap | Qt::AlignTop, m_r.text);
-        // what it needs
+        // what it's for and what it needs
         double x = 14;
         f.setPixelSize(10);
         p.setFont(f);
         QStringList chips = m_r.needs;
-        if (chips.isEmpty()) chips << QStringLiteral("needs nothing");
-        for (const QString &n : chips) {
+        if (m_r.rules == QLatin1String("alone")) chips.prepend(QStringLiteral("playing alone"));
+        else if (m_r.rules == QLatin1String("online")) chips.prepend(QStringLiteral("online: look at the rules"));
+        chips += m_r.games;
+        if (chips.isEmpty()) chips << (m_r.side == QLatin1String("game") ? QStringLiteral("any game") : QStringLiteral("needs nothing"));
+        for (const QString &n : std::as_const(chips)) {
             const double w = QFontMetricsF(f).horizontalAdvance(n) + 14;
             if (x + w > width() - 10) break;
             const bool gone = m_gone.contains(n);
@@ -312,47 +319,52 @@ private:
 };
 }  // namespace
 
-RecipePage::RecipePage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
+RecipePage::RecipePage(FormContext *c, const QString &side, QWidget *parent) : QWidget(parent), m_c(c), m_side(side), m_all(ready(side)) {
+    const bool game = side == QLatin1String("game");
     auto *lay = new QHBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     auto *split = new QSplitter(Qt::Horizontal);
     lay->addWidget(split);
-    auto *side = new QWidget;
-    side->setObjectName(QStringLiteral("browserSide"));
-    side->setAttribute(Qt::WA_StyledBackground);
-    auto *sl = new QVBoxLayout(side);
+    auto *bar = new QWidget;
+    bar->setObjectName(QStringLiteral("browserSide"));
+    bar->setAttribute(Qt::WA_StyledBackground);
+    auto *sl = new QVBoxLayout(bar);
     sl->setContentsMargins(8, 10, 8, 10);
     sl->setSpacing(8);
     m_search = new QLineEdit;
-    m_search->setPlaceholderText(QStringLiteral("Search recipes"));
+    m_search->setPlaceholderText(game ? QStringLiteral("Search macros") : QStringLiteral("Search recipes"));
     m_search->setClearButtonEnabled(true);
     sl->addWidget(m_search);
     m_cats = new QListWidget;
     m_cats->setStyleSheet(QStringLiteral("background: transparent;"));
-    m_cats->setAccessibleName(QStringLiteral("Kinds of recipes"));
-    m_cats->addItem(QStringLiteral("All"));
-    for (const QString &k : recipeCategories()) {
+    m_cats->setAccessibleName(game ? QStringLiteral("Kinds of macros") : QStringLiteral("Kinds of recipes"));
+    m_cats->addItem(QStringLiteral("All   %1").arg(m_all.size()));
+    for (const QString &k : readyCategories(side)) {
         int n = 0;
-        for (const Recipe &r : recipes()) n += r.cat == k;
+        for (const Recipe *r : m_all) n += r->cat == k;
         auto *i = new QListWidgetItem(QStringLiteral("%1   %2").arg(k).arg(n));
         i->setData(Qt::UserRole, k);
         m_cats->addItem(i);
     }
     m_cats->setCurrentRow(0);
     sl->addWidget(m_cats, 1);
-    split->addWidget(side);
+    split->addWidget(bar);
 
     auto *mid = new QWidget;
     auto *ml = new QVBoxLayout(mid);
     ml->setContentsMargins(0, 12, 0, 0);
     ml->setSpacing(6);
-    auto *t = new QLabel(QStringLiteral("Recipes"));
+    auto *t = new QLabel(game ? QStringLiteral("Ready-made macros") : QStringLiteral("Recipes"));
     t->setObjectName(QStringLiteral("browserTitle"));
     t->setContentsMargins(18, 0, 0, 0);
-    auto *d = Theme::dim(QStringLiteral("Finished flows across several programs. Add one, try it on the sample files, and change it to yours."), true);
+    auto *d = Theme::dim(game ? QStringLiteral("Choose one, set it to your keys on the right, and add it. Many online games forbid macros: look at their rules first.") : QStringLiteral("Finished flows. Set one up on the right and add it; what needs files can be tried on sample files first."), true);
     d->setContentsMargins(18, 0, 18, 4);
     ml->addWidget(t);
     ml->addWidget(d);
+    m_none = Theme::dim(QStringLiteral("Nothing fits. Fewer words, or another kind?"), true);
+    m_none->setContentsMargins(18, 10, 18, 4);
+    m_none->hide();
+    ml->addWidget(m_none);
     auto *area = new QScrollArea;
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
@@ -360,12 +372,6 @@ RecipePage::RecipePage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_grid = new QWidget;
     m_grid->setObjectName(QStringLiteral("scrollBody"));
     m_lay = new FlowGrid(m_grid);
-    for (const Recipe &r : recipes()) {
-        auto *card = new Card(r, ::missing(r));
-        m_cards.append(card);
-        m_lay->addWidget(card);
-        connect(card, &QPushButton::clicked, this, [this, id = r.id] { choose(id); });
-    }
     area->setWidget(m_grid);
     ml->addWidget(area, 1);
     split->addWidget(mid);
@@ -373,7 +379,7 @@ RecipePage::RecipePage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     auto *right = new QWidget;
     right->setObjectName(QStringLiteral("inspector"));
     right->setAttribute(Qt::WA_StyledBackground);
-    right->setMinimumWidth(290);
+    right->setMinimumWidth(300);
     auto *rl = new QVBoxLayout(right);
     rl->setContentsMargins(16, 16, 16, 16);
     rl->setSpacing(10);
@@ -383,91 +389,185 @@ RecipePage::RecipePage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_text = Theme::dim({}, true);
     m_needs = new QLabel;
     m_needs->setWordWrap(true);
+    m_rules = new QLabel;
+    m_rules->setWordWrap(true);
+    m_form = new Form(c);
+    m_taken = new QLabel;
+    m_taken->setWordWrap(true);
     m_steps = new QListWidget;
     m_steps->setSelectionMode(QAbstractItemView::NoSelection);
     m_steps->setFocusPolicy(Qt::NoFocus);
     m_steps->setAccessibleName(QStringLiteral("What it does"));
+    m_steps->setMinimumHeight(120);
     m_samples = new QCheckBox(QStringLiteral("With sample files in Documents"));
     m_samples->setToolTip(QStringLiteral("Puts example workbooks, documents and lists into Documents › Keyrondo samples, so that it can be tried right away. What is there isn't changed"));
     m_samples->setChecked(true);
-    m_add = new QPushButton(QStringLiteral("Add it to my flows"));
+    m_self = new QCheckBox;
+    m_self->setToolTip(QStringLiteral("Off: it's added, but only runs when you start it. The trigger can be turned on later"));
+    m_add = new QPushButton(game ? QStringLiteral("Add it to my macros") : QStringLiteral("Add it to my flows"));
     m_add->setProperty("accent", true);
-    for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_needs)}) rl->addWidget(w);
-    rl->addWidget(m_steps, 1);
+    auto *body = new QWidget;
+    body->setObjectName(QStringLiteral("scrollBody"));
+    auto *bl = new QVBoxLayout(body);
+    bl->setContentsMargins(0, 0, 6, 0);
+    bl->setSpacing(10);
+    for (QWidget *w : {static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_rules), static_cast<QWidget *>(m_needs), static_cast<QWidget *>(m_form), static_cast<QWidget *>(m_taken)}) bl->addWidget(w);
+    bl->addWidget(m_steps, 1);
+    auto *ra = new QScrollArea;
+    ra->setWidgetResizable(true);
+    ra->setFrameShape(QFrame::NoFrame);
+    ra->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    ra->setFocusPolicy(Qt::NoFocus);
+    ra->setWidget(body);
+    rl->addWidget(m_title);
+    rl->addWidget(ra, 1);
     rl->addWidget(m_samples);
+    rl->addWidget(m_self);
     rl->addWidget(m_add);
     split->addWidget(right);
     split->setStretchFactor(1, 1);
-    split->setSizes({180, 800, 320});
+    split->setSizes({180, 780, 340});
     connect(m_search, &QLineEdit::textChanged, this, &RecipePage::build);
     connect(m_cats, &QListWidget::currentRowChanged, this, &RecipePage::build);
-    connect(m_add, &QPushButton::clicked, this, [this] { addRecipe(m_id, m_samples->isVisibleTo(this) && m_samples->isChecked()); });
-    choose(recipes().first().id);
+    connect(m_form, &Form::changed, this, &RecipePage::preview);
+    connect(m_add, &QPushButton::clicked, this, [this] { addRecipe(m_id, m_samples->isVisibleTo(this) && m_samples->isChecked(), m_form->values(), m_self->isVisibleTo(this) && m_self->isChecked()); });
+    if (!m_all.isEmpty()) choose(m_all.first()->id);
+}
+
+void RecipePage::showEvent(QShowEvent *e) {
+    QWidget::showEvent(e);
+    fill();
+}
+
+// Hundreds of cards take a moment, and whoever never looks here needn't wait for them.
+void RecipePage::fill() {
+    if (!m_cards.isEmpty()) return;
+    m_grid->setUpdatesEnabled(false);
+    for (const Recipe *r : m_all) {
+        auto *card = new Card(*r, ::missing(*r));
+        card->setChecked(r->id == m_id);
+        m_cards.append(card);
+        m_lay->addWidget(card);
+        connect(card, &QPushButton::clicked, this, [this, id = r->id] { choose(id); });
+    }
+    build();
+    m_grid->setUpdatesEnabled(true);
+}
+
+int RecipePage::shownCount() const {
+    int n = 0;
+    for (const QPushButton *c : m_cards) n += !c->isHidden();
+    return n;
 }
 
 void RecipePage::build() {
     const QString cat = m_cats->currentItem() ? m_cats->currentItem()->data(Qt::UserRole).toString() : QString();
     const QStringList words = m_search->text().toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    for (int i = 0; i < recipes().size(); ++i) {
-        const Recipe &r = recipes()[i];
-        const QString hay = (r.name + QLatin1Char(' ') + r.text + QLatin1Char(' ') + r.cat + QLatin1Char(' ') + r.needs.join(QLatin1Char(' '))).toLower();
+    int n = 0;
+    for (int i = 0; i < m_cards.size(); ++i) {
+        const Recipe &r = *m_all[i];
+        const QString hay = (r.name + QLatin1Char(' ') + r.text + QLatin1Char(' ') + r.cat + QLatin1Char(' ') + r.needs.join(QLatin1Char(' ')) + QLatin1Char(' ') + r.games.join(QLatin1Char(' ')) + QLatin1Char(' ') + r.tip).toLower();
         bool ok = cat.isEmpty() || r.cat == cat || !words.isEmpty();
         for (const QString &w : words) ok &= hay.contains(w);
         m_cards[i]->setVisible(ok);
+        n += ok;
     }
+    m_none->setVisible(!n && !m_cards.isEmpty());
     m_lay->invalidate();
     m_grid->updateGeometry();
 }
 
 void RecipePage::choose(const QString &id) {
+    Motion::Change turn(m_title->parentWidget(), !m_id.isEmpty() && id != m_id);  // another one's details, in their place
     m_id = id;
-    for (int i = 0; i < recipes().size(); ++i) {
-        const Recipe &r = recipes()[i];
-        m_cards[i]->setChecked(r.id == id);
+    for (int i = 0; i < m_all.size(); ++i) {
+        const Recipe &r = *m_all[i];
+        if (i < m_cards.size()) m_cards[i]->setChecked(r.id == id);
         if (r.id != id) continue;
         m_title->setText(r.name);
-        m_text->setText(r.text);
+        m_text->setText(r.tip.isEmpty() ? r.text : r.text + QStringLiteral("\n\n") + r.tip);
         const QStringList gone = ::missing(r);
         m_needs->setText(r.needs.isEmpty() ? QStringLiteral("Needs nothing else.") : gone.isEmpty() ? QStringLiteral("Uses %1.").arg(r.needs.join(QStringLiteral(", "))) : QStringLiteral("Uses %1. Not on this PC: %2.").arg(r.needs.join(QStringLiteral(", ")), gone.join(QStringLiteral(", "))));
         m_needs->setStyleSheet(gone.isEmpty() ? QString() : QStringLiteral("color: %1;").arg(Theme::ERROR_.name()));
-        m_steps->clear();
-        const Macro m = r.make();
-        const QVector<int> depth = depths(m.actions);
-        for (int k = 0; k < m.actions.size(); ++k) {
-            const Action &a = m.actions[k];
-            const Def *d = actionDefs().find(a.type);
-            if (!d || a.type == QLatin1String("flow.end")) continue;
-            const QString s = actionDefs().summary(a.type, a.p, m_c->lib);
-            auto *it = new QListWidgetItem(Theme::icon(d->icon, 13, Theme::category(d->cat)), QString(depth.value(k) * 3, QLatin1Char(' ')) + (s.startsWith(d->name) || d->block != Block::None ? s : d->name + QStringLiteral(": ") + s));
-            it->setToolTip(s);
-            if (a.type == QLatin1String("flow.step")) {
-                QFont f = m_steps->font();
-                f.setBold(true);
-                it->setFont(f);
-            }
-            m_steps->addItem(it);
-        }
+        m_needs->setVisible(m_side == QLatin1String("auto"));
+        m_rules->setText(r.rules == QLatin1String("alone") ? QStringLiteral("For playing alone: it plays for you, which online games forbid.") : r.rules == QLatin1String("online") ? QStringLiteral("Online, look at the game's rules first: many forbid this.") : QString());
+        m_rules->setVisible(!r.rules.isEmpty());
+        m_rules->setStyleSheet(QStringLiteral("color: %1;").arg(Theme::ACCENT_2.name()));
+        m_def = Def();
+        m_def.id = r.id;
+        m_def.params = r.params;
+        m_form->setDef(&m_def, readyDefaults(r));
+        m_form->setVisible(!r.params.isEmpty());
         m_samples->setVisible(r.samples);
+        m_self->setChecked(false);
+        preview();
     }
+    turn.play(Motion::Way::Fade);
 }
 
-bool RecipePage::addRecipe(const QString &id, bool withSamples) {
-    for (const Recipe &r : recipes()) {
-        if (r.id != id) continue;
-        if (withSamples && r.samples && Samples::make(Samples::folder()) < 0) {
-            QMessageBox::warning(this, QStringLiteral("Keyrondo"), QStringLiteral("The sample files can't be written to %1.").arg(Samples::folder()));
+QString RecipePage::taken(const QString &keys) const {
+    const Keys::Combo want = Keys::Combo::parse(keys);
+    if (!want.valid()) return {};
+    for (const Macro &m : std::as_const(m_c->lib->macros))
+        if (m.on)
+            for (const Trigger &t : m.triggers)
+                if (t.on && t.kind == QLatin1String("hotkey") && Keys::Combo::parse(t.p.value("keys").toString()).toString() == want.toString()) return m.name;
+    return {};
+}
+
+// What it does with what is set now.
+void RecipePage::preview() {
+    const Recipe *r = readyById(m_id);
+    if (!r) return;
+    const Macro m = readyMacro(*r, m_form->values());
+    m_steps->clear();
+    const QVector<int> depth = depths(m.actions);
+    for (int k = 0; k < m.actions.size(); ++k) {
+        const Action &a = m.actions[k];
+        const Def *d = actionDefs().find(a.type);
+        if (!d || a.type == QLatin1String("flow.end")) continue;
+        const QString s = actionDefs().summary(a.type, a.p, m_c->lib);
+        auto *it = new QListWidgetItem(Theme::icon(d->icon, 13, Theme::category(d->cat)), QString(depth.value(k) * 3, QLatin1Char(' ')) + (s.startsWith(d->name) || d->block != Block::None ? s : d->name + QStringLiteral(": ") + s));
+        it->setToolTip(s);
+        if (a.type == QLatin1String("flow.step")) {
+            QFont f = m_steps->font();
+            f.setBold(true);
+            it->setFont(f);
         }
-        Macro m = r.make();
-        m.id = newId();
-        m.name = m_c->lib->uniqueName(r.name);
-        m.folder = r.cat;
-        m.created = QDateTime::currentSecsSinceEpoch();
-        m_c->lib->macros.append(m);
-        m_c->lib->touch();
-        emit openFlow(m.id);
-        return true;
+        m_steps->addItem(it);
     }
-    return false;
+    QStringList self, used;
+    for (const Trigger &t : m.triggers) {
+        if (startsItself(t)) self << triggerDefs().summary(t.kind, t.p, m_c->lib);
+        else if (t.kind == QLatin1String("hotkey"))
+{
+            const QString keys = t.p.value("keys").toString(), n = taken(keys);
+            if (!n.isEmpty()) used << QStringLiteral("%1 already starts “%2”: choose another key, or it stays switched off here.").arg(keys, n);
+            else if (typedWith(keys) && m.constraints.isEmpty()) used << QStringLiteral("%1 is a key you also write or click with. Choose the game it's for, or another key; until then it stays switched off.").arg(keys);
+        }
+    }
+    m_self->setVisible(!self.isEmpty());
+    m_self->setText(QStringLiteral("Starts by itself: %1").arg(self.join(QStringLiteral("; "))));
+    m_taken->setText(used.join(QLatin1Char('\n')));
+    m_taken->setVisible(!used.isEmpty());
+    m_taken->setStyleSheet(QStringLiteral("color: %1;").arg(Theme::ACCENT_2.name()));
+}
+
+bool RecipePage::addRecipe(const QString &id, bool withSamples, const QJsonObject &values, bool self) {
+    const Recipe *r = readyById(id);
+    if (!r) return false;
+    if (withSamples && r->samples && Samples::make(Samples::folder()) < 0) QMessageBox::warning(this, QStringLiteral("Keyrondo"), QStringLiteral("The sample files can't be written to %1.").arg(Samples::folder()));
+    Macro m = readyMacro(*r, values, self);
+    m.id = newId();
+    m.name = m_c->lib->uniqueName(r->name);
+    m.folder = r->cat;
+    m.created = QDateTime::currentSecsSinceEpoch();
+    for (Trigger &t : m.triggers)
+        if (t.kind == QLatin1String("hotkey") && (!taken(t.p.value("keys").toString()).isEmpty() || (m.constraints.isEmpty() && typedWith(t.p.value("keys").toString())))) t.on = false;
+    m_c->lib->macros.append(m);
+    m_c->lib->touch();
+    emit openFlow(m.id);
+    return true;
 }
 
 // ============================================================================================== ScriptPage
@@ -525,6 +625,11 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_empty = new QWidget;
     auto *el = new QVBoxLayout(m_empty);
     el->addStretch(1);
+    auto *ei = new QLabel(Theme::glyph(QStringLiteral("terminal")));
+    ei->setObjectName(QStringLiteral("emptyIcon"));
+    ei->setFont(Theme::iconFont(32));
+    ei->setAlignment(Qt::AlignCenter);
+    el->addWidget(ei);
     auto *et = new QLabel(QStringLiteral("Scripts"));
     et->setObjectName(QStringLiteral("welcomeTitle"));
     et->setAlignment(Qt::AlignCenter);
@@ -534,8 +639,16 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     auto *eb = new QPushButton(QStringLiteral("New script"));
     eb->setObjectName(QStringLiteral("welcomeButton"));
     eb->setProperty("accent", true);
+    // centred between stretches rather than by alignment, so that the lines it wraps into are given the height they need
+    const auto centred = [](QWidget *x) {
+        auto *r = new QHBoxLayout;
+        r->addStretch(1);
+        r->addWidget(x);
+        r->addStretch(1);
+        return r;
+    };
     el->addWidget(et);
-    el->addWidget(ed, 0, Qt::AlignCenter);
+    el->addLayout(centred(ed));
     el->addSpacing(14);
     el->addWidget(eb, 0, Qt::AlignCenter);
     auto *es = Theme::dim({}, true);
@@ -545,7 +658,7 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     es->setAlignment(Qt::AlignCenter);
     es->setFixedWidth(560);
     el->addSpacing(10);
-    el->addWidget(es, 0, Qt::AlignCenter);
+    el->addLayout(centred(es));
     el->addStretch(2);
     rl->addWidget(m_empty, 1);
 
@@ -599,7 +712,8 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_out->setPlaceholderText(QStringLiteral("What it writes appears here"));
     m_out->setAccessibleName(QStringLiteral("Output"));
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"), 13);
-    ll->addWidget(titled(QStringLiteral("OUTPUT"), m_out, {clear}), 1);
+    m_out->setPlaceholderText(QStringLiteral("What the script writes shows here"));
+    ll->addWidget(titled(QStringLiteral("Output"), m_out, {clear}), 1);
     m_note = new QPlainTextEdit;
     m_note->setPlaceholderText(QStringLiteral("Notes"));
     m_note->setFixedHeight(46);
@@ -910,6 +1024,7 @@ DataPage::DataPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     // ---- variables
     m_vars = tree({QStringLiteral("Variable"), QStringLiteral("Kind"), QStringLiteral("Value")});
     m_vars->header()->setStretchLastSection(true);
+    emptyHint(m_vars, QStringLiteral("No global variables yet"));
     auto *va = new QPushButton(QStringLiteral("New variable")), *ve = new QPushButton(QStringLiteral("Change…")), *vl = new QPushButton(QStringLiteral("Look at it")), *vd = new QPushButton(QStringLiteral("Delete"));
     page(QStringLiteral("Global variables are kept between runs and can be used in every flow and macro: {name}. For settings that several flows share, and for what one flow hands to the next."), m_vars, {va, ve, vl, vd});
     const auto name = [this] { return m_vars->currentItem() ? m_vars->currentItem()->text(0) : QString(); };
@@ -929,6 +1044,7 @@ DataPage::DataPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     // ---- passwords
     m_vault = tree({QStringLiteral("Password"), QStringLiteral("User name")});
     m_vault->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    emptyHint(m_vault, QStringLiteral("No passwords kept yet"));
     auto *pa = new QPushButton(QStringLiteral("New password")), *pe = new QPushButton(QStringLiteral("Change…")), *pd = new QPushButton(QStringLiteral("Delete…"));
     page(QStringLiteral("Kept in the Windows Credential Manager, for your Windows user only. Flows use them by name: the password itself is never in a flow, in a file, in the log or among the variables."), m_vault, {pa, pe, pd});
     const auto entry = [this] { return m_vault->currentItem() ? m_vault->currentItem()->text(0) : QString(); };
@@ -1148,7 +1264,7 @@ RunsPage::RunsPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
         l->setContentsMargins(14, 8, 14, 8);
         l->setSpacing(0);
         m_stats[i] = new QLabel;
-        m_stats[i]->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 600;"));
+        Theme::type(m_stats[i], Theme::Type::Title);
         l->addWidget(Theme::dim(QString::fromLatin1(names[i])));
         l->addWidget(m_stats[i]);
         top->addWidget(card, 1);
@@ -1174,6 +1290,7 @@ RunsPage::RunsPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     auto *split = new QSplitter(Qt::Horizontal);
     m_list = tree({QStringLiteral("When"), QStringLiteral("Flow"), QStringLiteral("Result"), QStringLiteral("Took"), QStringLiteral("Started by")});
     m_list->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    emptyHint(m_list, QStringLiteral("No runs to show. A flow's runs show here once it has run"));
     split->addWidget(m_list);
     auto *area = new QScrollArea;
     area->setWidgetResizable(true);

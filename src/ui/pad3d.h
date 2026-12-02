@@ -165,6 +165,8 @@ public:
     int partAt(const QPointF &px) const;       // -1: none
     // Where a label is on the picture: its four corners, or nothing when it can't be seen.
     bool quad(const Part &p, const Part::Label &l, float w, float h, QPolygonF *out) const;
+    // Where a point of a part (in its own measures) is on the picture, in pixels. False: hidden behind something, or off the picture.
+    bool spot(int part, const V3 &local, QPointF *out) const;
     const Model *model() const { return m_model.get(); }
 
 private:

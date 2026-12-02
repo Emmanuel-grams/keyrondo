@@ -1,5 +1,7 @@
 #include "engine/engine.h"
 
+#include "engine/assistant.h"
+
 #include "auto/exprlib.h"
 #include "auto/script.h"
 #include "auto/store.h"
@@ -63,9 +65,18 @@ Engine::Engine(Library *lib, QObject *parent) : QObject(parent), m_lib(lib), m_o
     m_pads.onState = [this](quint32 all) { m_padDown = all; };
     m_pads.onPress = [this](const PadPress &p) { padEvent(p.code, p.down, p.device); };
     connect(&m_devices, &Devices::changed, this, &Engine::checkDevices, Qt::QueuedConnection);
+    m_assist = new Assistant(lib, &m_hook, &m_pads, this);
+    m_assist->isBlocked = [this](const QString &exe) {
+        for (const Game &g : m_lib->games())
+            if (g.on && g.exe.compare(exe, Qt::CaseInsensitive) == 0) return true;
+        return false;
+    };
+    m_assist->macrosRun = [this] { return anythingRuns(); };
 }
 
 Engine::~Engine() {
+    delete m_assist;  // it uses the hook and the controllers' reader
+    m_assist = nullptr;
     stopAll();
     m_quit = true;
     m_pads.stop();  // what it calls is about to go
@@ -84,7 +95,8 @@ void Engine::start(bool hooks) {
     m_hooks = hooks;
     // scripts that macros left behind
     QDir tmp(QDir::tempPath() + QStringLiteral("/Keyrondo"));
-    for (const QString &f : tmp.entryList({QStringLiteral("run-*")}, QDir::Files)) tmp.remove(f);
+    for (const QFileInfo &f : tmp.entryInfoList({QStringLiteral("run-*")}, QDir::Files))  // another copy may be running some just now
+        if (f.lastModified().secsTo(QDateTime::currentDateTime()) > 3600) tmp.remove(f.fileName());
     WinOutput::scanCodesOnly = m_lib->setting(QStringLiteral("scanCodes")).toBool();
     if (hooks) {
         m_fgExe = Win::exeOf(Win::active());
@@ -102,6 +114,9 @@ void Engine::start(bool hooks) {
         m_starting = false;
         if (!m_blocked) m_hook.start();
     }
+    m_assist->front(m_fgExe, m_fgTitle);
+    m_assist->setBlocked(m_blocked);
+    m_assist->start(hooks);
     if (hooks && !m_blocked)
         for (const Script &s : std::as_const(m_lib->scripts))
             if (s.atStart && s.background)
@@ -116,6 +131,7 @@ static Keys::Combo comboSetting(Library *lib, const char *key, const char *def) 
 
 void Engine::rebuild() {
     WinOutput::scanCodesOnly = m_lib->setting(QStringLiteral("scanCodes")).toBool();
+    if (m_assist) m_assist->reload();
     auto s = std::make_shared<Snapshot>();
     auto t = std::make_shared<Hook::Table>();
     s->gen = t->gen = ++m_gen;
@@ -170,7 +186,11 @@ void Engine::rebuild() {
 
     const QVector<Device> connected = m_devices.list();
     bool pads = false;
+    if (m_hooks) m_front = Win::info(Win::active());
+    m_waiting.clear();
     for (const Macro &m : m_lib->macros) {
+        const bool waits = m.on && waitsForWindow(m);
+        if (waits) m_waiting << m.id;
         auto p = std::make_shared<Program>(Program::compile(m));
         s->programs.insert(m.id, p);
         if (!s->byName.contains(m.name.toLower())) s->byName.insert(m.name.toLower(), m.id);
@@ -179,7 +199,7 @@ void Engine::rebuild() {
         if (!m.devices.ready(connected)) continue;
         const QStringList from = m.devices.from();
         for (const Trigger &tr : m.triggers) {
-            if (!tr.on) continue;
+            if (!tr.on || (waits && tr.kind == QLatin1String("hotkey"))) continue;
             const QString gesture = tr.p.value("gesture").toString(QStringLiteral("press"));
             HotRef r{HotRef::Macro, m.id, tr.id, gesture, int(qMax(50, tr.p.value("ms").toInt(350)) * s->times), {}, from};
             if (tr.kind == QLatin1String("hotkey")) {
@@ -370,13 +390,33 @@ QString Engine::pickProfile(const QString &exe, const QString &title) const {
     return best.isEmpty() && !m_lib->profiles.isEmpty() ? m_lib->profiles.first().id : best;
 }
 
+// A macro that's only for one program leaves its key alone in all the others.
+bool Engine::waitsForWindow(const Macro &m) const {
+    if (!m_front.hwnd) return false;
+    for (const Condition &c : m.constraints) {
+        const QString w = c.p.value("win").toString().trimmed();
+        if (c.kind == QLatin1String("active") && !w.isEmpty() && !w.contains(QLatin1Char('{')) && Win::matches(m_front, w) == c.negate) return true;
+    }
+    return false;
+}
+
+void Engine::setFrontWindow(const Win::Info &i) {
+    m_front = i;
+    QStringList now;
+    for (const Macro &m : std::as_const(m_lib->macros))
+        if (m.on && waitsForWindow(m)) now << m.id;
+    if (now != m_waiting) rebuild();
+}
+
 void Engine::onForeground() {
     const Win::Hwnd h = Win::active();
+    if (m_hooks) setFrontWindow(Win::info(h));
     const QString exe = Win::exeOf(h), title = Win::title(h);
     const bool exeChanged = exe != m_fgExe;
     m_fgExe = exe;
     m_fgTitle = title;
     setFront(exe);
+    m_assist->front(exe, title);
     emit foregroundChanged(exe, title);
     if (!m_forced.isEmpty()) return;
     // looking at Keyrondo itself doesn't change the profile
@@ -433,7 +473,25 @@ void Engine::setSuspended(bool on) {
     emit stateChanged();
 }
 
-void Engine::setCapture(bool on) { m_hook.setCapture(on); }
+void Engine::setCapture(bool on) {
+    m_captures = qMax(0, m_captures + (on ? 1 : -1));
+    m_hook.setCapture(m_captures > 0);
+}
+
+void Engine::setWatch(const void *who, bool on, bool quiet) {
+    if (on) m_watchers.insert(who, quiet);
+    else m_watchers.remove(who);
+    bool q = false;
+    for (const bool x : std::as_const(m_watchers)) q |= x;
+    m_watched = !m_watchers.isEmpty();
+    m_hook.setWatch(!m_watchers.isEmpty(), q);
+}
+
+void Engine::setSee(const void *who, bool on) {
+    if (on) m_seers.insert(who);
+    else m_seers.remove(who);
+    m_hook.setSee(!m_seers.isEmpty());
+}
 
 // --------------------------------------------------------------------------------------------- blocked games
 QString Engine::blockingGame(const QVector<Game> &games, const QSet<QString> &running) {
@@ -463,18 +521,21 @@ void Engine::setBlockedBy(const QString &game) {
         emit gameOver();
     }
     if (m_monitors && m_blocked != was) m_monitors->rebuild();
+    if (m_assist) m_assist->setBlocked(m_blocked);
     updatePads();
     if (m_blocked != was) setFront(m_fgExe);  // the reader of pictures
     emit stateChanged();
 }
 
 void Engine::panic() {
+    if (m_assist) m_assist->panic();
     stopAll();
     for (const Turbo &t : std::as_const(m_turbos))
         if (t.isDown) pressCombo(t.combo, false);
     m_turbos.clear();
     log(QStringLiteral("info"), QStringLiteral("Everything stopped with the panic key"), nullptr);
     emit showRequested({{"kind", "osd"}, {"text", "Everything stopped"}, {"ms", 1200}});
+    emit panicked();
 }
 
 bool Engine::anythingRuns() const {
@@ -883,6 +944,7 @@ void Engine::stopAll() {
     QMutexLocker l(&m_runLock);
     m_queued.clear();
     for (const auto &r : std::as_const(m_runs)) r->stop();
+    Win::hush();
     stopScripts();
 }
 
@@ -1143,6 +1205,19 @@ void Engine::timers(qint64 now) {
 void Engine::handle(const HookEvent &e) {
     switch (e.type) {
     case HookEvent::Capture:
+        // Kept keys don't reach the hotkeys. The testers keep every key until they're stopped, and look at them as well:
+        // then the emergency stop still works. Choosing one key by pressing it doesn't look, so the stop's own keys can be chosen.
+        if (e.down && !e.repeat && m_watched) {
+            Keys::Combo stop;
+            {
+                QMutexLocker l(&m_lightLock);
+                stop = m_panicCombo;
+            }
+            if (stop.valid() && !stop.hold && stop.code == e.code && stop.mods == e.mods) {
+                panic();
+                return;
+            }
+        }
         emit captured(e.code, e.mods, e.down);
         return;
     case HookEvent::Hot:

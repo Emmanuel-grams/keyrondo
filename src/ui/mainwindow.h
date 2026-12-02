@@ -7,6 +7,7 @@
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
 #include <QTabBar>
+#include <QShortcut>
 #include <QToolButton>
 #include <QUndoGroup>
 
@@ -14,11 +15,16 @@
 #include "engine/engine.h"
 #include "engine/recorder.h"
 #include "ui/framehud.h"
+#include "ui/assistpages.h"
 #include "ui/autopages.h"
+#include "ui/glide.h"
 #include "ui/bindpage.h"
 #include "ui/devicepage.h"
 #include "ui/macropage.h"
+#include "ui/motion.h"
+#include "ui/widgets.h"
 #include "ui/pages.h"
+#include "ui/tools.h"
 #include "ui/popups.h"
 #include "ui/updatedialog.h"
 
@@ -31,9 +37,17 @@ public:
     void setPage(int i);
     void setPage(const QString &key);
     void setSide(bool automation);
-    bool automation() const { return m_auto; }
+    void setAssistSide();
+    bool automation() const { return m_auto && !m_assist; }
+    bool assisting() const { return m_assist; }
+    AssistOverview *assistOverview() const { return m_aOver; }
+    AssistFeatures *assistPage(const QString &cat) const { return cat == QLatin1String("mouse") ? m_aMouse : cat == QLatin1String("pad") ? m_aPad : m_aKeys; }
+    AssistTry *assistTry() const { return m_aTry; }
+    AssistProfiles *assistProfiles() const { return m_aProf; }
+    AssistModel *assistModel() const { return m_assistModel; }
     MacroPage *flows() const { return m_flows; }
     RecipePage *recipePage() const { return m_recipes; }
+    RecipePage *readyPage() const { return m_ready; }
     ScriptPage *scriptPage() const { return m_scripts; }
     DataPage *dataPage() const { return m_data; }
     RunsPage *runsPage() const { return m_runsPage; }
@@ -48,6 +62,7 @@ protected:
     void changeEvent(QEvent *e) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dropEvent(QDropEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
     QAction *act(QMenu *m, const QString &text, const QKeySequence &key, const std::function<void()> &fn, bool checkable = false);
@@ -88,13 +103,23 @@ private:
     QTabBar *m_tabs;
     QStackedWidget *m_pages;
     MacroPage *m_macros, *m_flows;
-    RecipePage *m_recipes;
+    RecipePage *m_recipes, *m_ready;
+    QStringList m_tips;              // of the tabs, without their keys
     ScriptPage *m_scripts;
     DataPage *m_data;
     RunsPage *m_runsPage;
     ProgressBox *m_progress;
-    QPushButton *m_gameBtn, *m_autoBtn;
-    bool m_auto = false;
+    QPushButton *m_gameBtn, *m_autoBtn, *m_assistBtn;
+    bool m_auto = false, m_assist = false;
+    int m_lastAssist = 12;
+    QString sideKey() const { return m_assist ? QStringLiteral("assist") : m_auto ? QStringLiteral("auto") : QStringLiteral("game"); }
+    AssistModel *m_assistModel;
+    AssistOverview *m_aOver;
+    AssistFeatures *m_aKeys, *m_aMouse, *m_aPad;
+    AssistTry *m_aTry;
+    AssistProfiles *m_aProf;
+    GlideOverlay *m_glide;
+    QToolButton *m_assistState = nullptr;
     int m_last[2] = {0, 6};                      // the page that was looked at on each side
     QUndoGroup m_undo;
     QMenu *m_macroMenu = nullptr;
@@ -121,5 +146,23 @@ private:
     UpdateInfo m_update;
     QPointer<UpdateDialog> m_updateDialog;
     QTimer m_updateTimer;
-    QAction *m_suspendAct = nullptr, *m_timelineAct = nullptr, *m_gamesAct = nullptr;
+    QAction *m_suspendAct = nullptr, *m_timelineAct = nullptr, *m_gamesAct = nullptr, *m_menuBarAct = nullptr;
+    QMenu *topMenu(const QString &title);        // in the menu bar and behind ☰
+    void showMenuBar(bool on);
+    QToolButton *m_menuBtn = nullptr;
+    QMenu *m_mainMenu = nullptr;
+    QList<QShortcut *> m_menuKeys;               // Alt+F and the others, while the menu bar is hidden
+    bool m_altAlone = false;
+    Motion::Way m_way = Motion::Way::Up;         // how the next page comes
+    Motion::TabLine *m_tabLine = nullptr;
+    Toast *m_toast = nullptr;
+    bool m_intro = false;
+public:
+    Toast *toast() const { return m_toast; }
+    // a fresh start: the first time the window shows, its parts come up one after the other
+    void setIntro(bool on) { m_intro = on; }
+    void intro();
+
+protected:
+    void showEvent(QShowEvent *e) override;
 };

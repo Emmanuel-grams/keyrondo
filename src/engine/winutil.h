@@ -80,6 +80,8 @@ bool stickyKeys();
 bool highContrast();
 bool animations();
 void speak(const QString &text, int rate, const std::atomic<bool> *stop);
+void hush();       // whatever is being said ends now
+bool silent();     // for tests (EG_SILENT): nothing is said, the loudness stays, the PC stays on
 bool shortcut(const QString &lnk, const QString &target, const QString &args, const QString &desc);
 bool retarget(const QString &lnk, const QString &oldExe, const QString &newTarget);  // if it starts a program of that name with arguments
 

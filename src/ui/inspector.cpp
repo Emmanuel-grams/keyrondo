@@ -37,7 +37,7 @@ DelayTools::DelayTools(Document *d) : m_d(d) {
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(8);
     m_label = new QLabel;
-    m_label->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600;"));
+    Theme::type(m_label, Theme::Type::Strong);
     l->addWidget(m_label);
     auto line = [&](const QString &name, double def, const QString &suffix, const QString &button, const std::function<void(double)> &fn) {
         auto *r = new QHBoxLayout;
@@ -177,7 +177,7 @@ Inspector::Inspector(FormContext *c, Document *d, QWidget *parent) : QWidget(par
     m_icon = new QLabel;
     m_icon->setFont(Theme::iconFont(18));
     m_name = new QLabel;
-    m_name->setStyleSheet(QStringLiteral("font-size: 14px; font-weight: 600;"));
+    Theme::type(m_name, Theme::Type::Subtitle);
     head->addWidget(m_icon);
     head->addWidget(m_name, 1);
     ab->addLayout(head);

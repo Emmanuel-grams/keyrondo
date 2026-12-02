@@ -27,6 +27,14 @@ public:
     void clearSeen() { m_seen.clear(), update(); }
     void setGrab(bool on) { m_grab = on; }
     void setTip(const std::function<QString(Keys::Code)> &f) { m_tip = f; }
+    // keys chosen for a setting: each in its group's colour, with a short tag in the corner
+    struct Mark {
+        QColor c;
+        QString tag;
+    };
+    void setMarks(const QHash<Keys::Code, Mark> &m) { m_marks = m, update(); }
+    const QHash<Keys::Code, Mark> &marks() const { return m_marks; }
+    QPointF centreOf(Keys::Code c) const;     // where a key is drawn; null: not there
     QSize minimumSizeHint() const override { return {620, 190}; }
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth(int w) const override { return qMin(520, int(w * m_h / m_w) + 14); }
@@ -54,6 +62,7 @@ private:
     QMap<Keys::Code, Function> m_own, m_base;
     const Library *m_lib = nullptr;
     QSet<Keys::Code> m_pressed, m_seen;
+    QHash<Keys::Code, Mark> m_marks;
     bool m_checking = false, m_grab = false;
     std::function<QString(Keys::Code)> m_tip;
     Keys::Code m_sel = 0;

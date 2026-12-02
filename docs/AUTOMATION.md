@@ -1,21 +1,21 @@
 # The Automation side
 
 Flows that work across programs: read a list in Excel, fill in Word, open a page, type into an old program, write a mail.
-Back to the [overview](../README.md) · [the Gaming side](GAMING.md)
+Back to the [overview](../README.md) · [the Gaming side](GAMING.md) · [the Assistance side](ASSISTANCE.md)
 
 ![A flow](flows.png)
 
-Switch sides at the top left, with `Alt+1` (Gaming) and `Alt+2` (Automation), or show only one of them
+Switch sides at the top left, with `Alt+1` (Gaming), `Alt+2` (Automation) and `Alt+3` (Assistance), or show only one of the first two
 (*File › Customise… › Window › Sides*).
 
 | Page | What it's for |
 |---|---|
 | **Flows** | build, check and run them |
-| **Recipes** | 46 finished flows to start from |
+| **Recipes** | 723 finished flows to start from |
 | **Scripts** | AutoHotkey, PowerShell, Python, batch, VBScript and JavaScript |
 | **Data** | global variables, passwords, work lists |
 | **Runs** | what ran, how long each step took, what went wrong |
-| **Text**, **Activity** | the same as on the Gaming side |
+| **Text**, **Activity**, **Devices** | the same as on the Gaming side; *Devices* has what's connected and the checks of keyboard, mouse and controllers |
 
 ## The first five minutes
 
@@ -28,6 +28,11 @@ Switch sides at the top left, with `Alt+1` (Gaming) and `Alt+2` (Automation), or
 ## Recipes
 
 ![Recipes](recipes.png)
+
+Search or choose a kind, set it up on the right (folders, files, columns, times), and add it. Those with sample files can be tried at
+once. 677 are small and to the point, [listed here](LIBRARY.md#automation-677): for texts and the clipboard, the workbook, document or presentation that's
+open, files, PDFs, data, letters and lists, windows, the PC, the web, meetings, programming and creative programs. The other 46 are whole
+jobs across several programs:
 
 | | |
 |---|---|

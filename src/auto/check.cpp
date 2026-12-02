@@ -162,6 +162,8 @@ QVector<Finding> check(const Macro &m, const Library *lib) {
                     return;
                 }
             if (aboutRows(a, p)) return;
+            static const QRegularExpression maybe(QStringLiteral("\\bdefault\\(\\s*([\\p{L}_]\\w*)\\s*,"));
+            for (auto it = maybe.globalMatch(e); it.hasNext();) have.insert(it.next().captured(1).toLower());  // may be missing
             for (const QString &n : names(e))
                 if (!have.contains(n) && !calls && !unknown) say(Finding::Warning, &a, QStringLiteral("“%1” hasn't been set before this").arg(n), QStringLiteral("If it's meant to be a text, put it in quotes: '%1'").arg(n));
         });

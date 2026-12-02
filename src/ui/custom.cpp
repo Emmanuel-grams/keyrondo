@@ -21,18 +21,40 @@
 
 namespace Custom {
 QStringList allPages() {
-    return {QStringLiteral("macros"), QStringLiteral("bindings"), QStringLiteral("text"), QStringLiteral("tools"), QStringLiteral("activity"), QStringLiteral("devices"), QStringLiteral("flows"), QStringLiteral("recipes"), QStringLiteral("scripts"), QStringLiteral("data"), QStringLiteral("runs")};
+    return {QStringLiteral("macros"), QStringLiteral("bindings"), QStringLiteral("text"), QStringLiteral("tools"), QStringLiteral("activity"), QStringLiteral("devices"), QStringLiteral("flows"), QStringLiteral("recipes"), QStringLiteral("scripts"), QStringLiteral("data"), QStringLiteral("runs"), QStringLiteral("ready"),
+            QStringLiteral("assist"), QStringLiteral("akeys"), QStringLiteral("amouse"), QStringLiteral("apad"), QStringLiteral("atry"), QStringLiteral("aprof")};
+}
+
+QStringList standardPages() {
+    QStringList l = allPages();
+    l.removeAll(QStringLiteral("ready"));
+    l.insert(1, QStringLiteral("ready"));
+    return l;
+}
+
+static bool assistPage(const QString &k) { return allPages().indexOf(k) >= 12; }
+
+bool onSide(const QString &k, const QString &side) {
+    const QString s = pageSide(k);
+    if (side == QLatin1String("assist")) return s == QLatin1String("assist") || k == QLatin1String("devices") || k == QLatin1String("activity");
+    return s.isEmpty() || s == side;
 }
 
 QString pageSide(const QString &k) {
-    if (k == QLatin1String("text") || k == QLatin1String("activity")) return {};
+    if (assistPage(k)) return QStringLiteral("assist");
+    if (k == QLatin1String("text") || k == QLatin1String("activity") || k == QLatin1String("devices")) return {};
+    if (k == QLatin1String("ready")) return QStringLiteral("game");
     return allPages().indexOf(k) >= 6 ? QStringLiteral("auto") : QStringLiteral("game");
 }
 
-QString pageName(const QString &k) { return k.left(1).toUpper() + k.mid(1); }
+QString pageName(const QString &k) {
+    static const QHash<QString, QString> names = {{"ready", "Ready-made"}, {"assist", "Overview"}, {"akeys", "Keyboard"}, {"amouse", "Mouse"}, {"apad", "Controller"}, {"atry", "Try it"}, {"aprof", "Profiles"}};
+    return names.value(k, k.left(1).toUpper() + k.mid(1));
+}
 
 QString pageIcon(const QString &k) {
-    static const char *icons[] = {"bolt", "keyboard", "text", "tools", "activity", "game", "branch", "library", "terminal", "variable", "history"};
+    static const char *icons[] = {"bolt", "keyboard", "text", "tools", "activity", "game", "branch", "library", "terminal", "variable", "history", "library",
+                                  "shield", "keyboard", "mouse", "game", "target", "profile"};
     const int i = int(allPages().indexOf(k));
     return i < 0 ? QString() : QString::fromLatin1(icons[i]);
 }
@@ -41,11 +63,15 @@ QStringList pages(const Library *lib) {
     QStringList l;
     for (const QString &k : lib->setting(QStringLiteral("custPages")).toStringList())
         if (allPages().contains(k) && !l.contains(k)) l << k;
-    if (l.isEmpty()) return allPages();
+    if (l.isEmpty()) return standardPages();
     if (!l.contains(QStringLiteral("macros"))) l.prepend(QStringLiteral("macros"));  // without it there's no way to anything
     bool any = false;
     for (const QString &k : std::as_const(l)) any |= pageSide(k) == QLatin1String("auto");
-    if (!any) l += allPages().mid(6);  // from a version before there were these
+    if (!any) l += allPages().mid(6, 5);  // from a version before there were these
+    bool assist = false;
+    for (const QString &k : std::as_const(l)) assist |= assistPage(k);
+    if (!assist) l += allPages().mid(12);  // … and before Assistance
+    if (!l.contains(QStringLiteral("ready")) && !lib->setting(QStringLiteral("custReady")).toBool()) l.insert(l.indexOf(QStringLiteral("macros")) + 1, QStringLiteral("ready"));
     if (!l.contains(QStringLiteral("flows"))) l.insert(l.contains(QStringLiteral("recipes")) ? l.indexOf(QStringLiteral("recipes")) : l.size(), QStringLiteral("flows"));
     return l;
 }
@@ -376,7 +402,10 @@ CustomDialog::CustomDialog(FormContext *c, QWidget *parent) : QDialog(parent), m
     for (const QString &k : Custom::allPages())
         if (!order.contains(k)) order << k;
     for (const QString &k : std::as_const(order)) po->add(k, Custom::pageName(k) + (Custom::pageSide(k) == QLatin1String("auto") ? QStringLiteral("   Automation") : QString()), Theme::icon(Custom::pageIcon(k), 14), shown.contains(k));
-    connect(po, &OrderList::changed, this, [lib, po] { lib->setSetting(QStringLiteral("custPages"), po->keys(true)); }, Qt::QueuedConnection);
+    connect(po, &OrderList::changed, this, [lib, po] {
+        lib->setSetting(QStringLiteral("custReady"), true);
+        lib->setSetting(QStringLiteral("custPages"), po->keys(true));
+    }, Qt::QueuedConnection);
     row(QStringLiteral("Pages"), po);
     auto *st = new QWidget;
     auto *stl = new QHBoxLayout(st);

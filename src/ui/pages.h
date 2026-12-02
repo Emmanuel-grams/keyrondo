@@ -34,31 +34,6 @@ private:
     bool m_busy = false;
 };
 
-class ToolsPage : public QWidget {
-    Q_OBJECT
-public:
-    explicit ToolsPage(FormContext *c, QWidget *parent = nullptr);
-
-protected:
-    void showEvent(QShowEvent *) override;
-    void hideEvent(QHideEvent *) override;
-
-private:
-    void buildClicker(QWidget *w);
-    void buildInspector(QWidget *w);
-    void buildKeys(QWidget *w);
-    void startClicker();
-    void tick();
-    FormContext *m_c;
-    Form *m_clicker;
-    QPushButton *m_clickBtn;
-    quint64 m_clickRun = 0;
-    QTimer m_timer;
-    QLabel *m_pos, *m_color, *m_swatch, *m_win, *m_elem, *m_zoom;
-    QCheckBox *m_freeze;
-    QListWidget *m_keys;
-};
-
 class ActivityPage : public QWidget {
     Q_OBJECT
 public:

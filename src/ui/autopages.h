@@ -44,27 +44,39 @@ private:
     int m_shown = -1;
 };
 
-// ---- a gallery of ready-made flows
+// ---- a gallery of ready-made macros or flows
 class RecipePage : public QWidget {
     Q_OBJECT
 public:
-    explicit RecipePage(FormContext *c, QWidget *parent = nullptr);
-    bool addRecipe(const QString &id, bool samples);
+    RecipePage(FormContext *c, const QString &side, QWidget *parent = nullptr);
+    bool addRecipe(const QString &id, bool samples, const QJsonObject &values = {}, bool self = false);
+    void choose(const QString &id);
+    QLineEdit *search() const { return m_search; }
+    int shownCount() const;
 
 signals:
     void openFlow(const QString &id);
 
+protected:
+    void showEvent(QShowEvent *e) override;
+
 private:
     void build();
-    void choose(const QString &id);
+    void fill();                        // the cards, once someone looks
+    void preview();
+    QString taken(const QString &keys) const;   // the macro that this key starts already
     FormContext *m_c;
+    const QString m_side;
+    const QVector<const Recipe *> m_all;
     QLineEdit *m_search;
     QListWidget *m_cats;
     QWidget *m_grid;
     class FlowGrid *m_lay;
-    QLabel *m_title, *m_text, *m_needs;
+    QLabel *m_title, *m_text, *m_needs, *m_rules, *m_none, *m_taken;
+    Def m_def;                          // what can be set, as a form
+    Form *m_form;
     QListWidget *m_steps;
-    QCheckBox *m_samples;
+    QCheckBox *m_samples, *m_self;
     QPushButton *m_add;
     QString m_id;
     QVector<QPushButton *> m_cards;

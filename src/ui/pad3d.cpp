@@ -781,6 +781,23 @@ int Scene::partAt(const QPointF &px) const {
     return int(m_front.id[size_t(y) * size_t(m_w) + size_t(x)]) - 1;
 }
 
+bool Scene::spot(int part, const V3 &local, QPointF *out) const {
+    if (!m_model || m_front.id.empty() || part < 0 || part >= int(m_model->parts.size())) return false;
+    const Part &p = m_model->parts[size_t(part)];
+    const Moved mv = moved(p, m_now);
+    const V3 c = project(mv.turn * local + mv.at);
+    *out = QPointF(double(c.x) / m_fine, double(c.y) / m_fine);
+    const int x = int(c.x), y = int(c.y), r = 2 * m_fine;
+    // the part itself is in front there, or right beside: a point inside a button is under its top
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx) {
+            const int sx = x + dx, sy = y + dy;
+            if (sx < 0 || sy < 0 || sx >= m_w || sy >= m_h) continue;
+            if (int(m_front.id[size_t(sy) * size_t(m_w) + size_t(sx)]) - 1 == part) return true;
+        }
+    return false;
+}
+
 bool Scene::quad(const Part &p, const Part::Label &l, float w, float h, QPolygonF *out) const {
     if (!m_model || m_front.id.empty()) return false;
     const Moved mv = moved(p, m_now);

@@ -1,6 +1,7 @@
 // The preview of a controller in 3D, and the close looks at its sticks and triggers.
 #pragma once
 #include <QPixmap>
+#include <QSet>
 #include <QTimer>
 #include <QWidget>
 
@@ -23,10 +24,16 @@ public:
     const QImage &picture() const { return m_scene.image(); }
     Pads::Type type() const { return m_type; }
     int bitAt(const QPointF &p) const;       // which button is there; -1: none
+    int buttonAt(const QPointF &p) const;    // the same, and which way on the cross
+    // Short texts on the picture, by Pads bit: what each button plays. A stick's is LS or RS.
+    void setLabels(const QHash<int, QString> &l) { m_labels = l, update(); }
+    bool labelShown(int bit) const { return m_shown.contains(bit); }   // drawn last time: not hidden behind anything
     QSize sizeHint() const override { return {620, 360}; }
 
 signals:
     void turned();
+    void clicked(int bit);                   // a click that didn't turn it; -1: nothing there
+    void menuWanted(int bit, const QPoint &global);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -53,6 +60,10 @@ private:
     double m_cost = 0;                       // ms for what has changed
     QPointF m_from;
     bool m_drag = false;
+    double m_moved = 0;                      // since the button went down: a click or a turn
+    QHash<int, QString> m_labels;
+    mutable QSet<int> m_shown;
+    bool where(int bit, QPointF *at) const;  // a button's middle on the picture
     QTimer m_settle;
     QHash<int, int> m_counts;
 };

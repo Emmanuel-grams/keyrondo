@@ -38,6 +38,7 @@
 #include "ui/custom.h"
 #include "ui/devicepage.h"
 #include "ui/credits.h"
+#include "ready.h"
 #include "ui/pad3d.h"
 #include "ui/padfile.h"
 #include "ui/theme.h"
@@ -476,6 +477,28 @@ private slots:
         eng->hook().simulate(ctrl, false);
         QVERIFY(!eng->anythingRuns());
     }
+    void emergencyStopWhileKeysAreKept() {
+        const Keys::Code ctrl = K("LCtrl"), alt = K("LAlt"), esc = K("Esc");
+        QSignalSpy stops(eng, &Engine::panicked), caught(eng, &Engine::captured);
+        const auto stopKeys = [&](bool down) {
+            for (const Keys::Code c : {ctrl, alt, esc}) QVERIFY(eng->hook().simulate(c, down) || !down);
+            settle(30);
+        };
+        // choosing one key by pressing it: the stop's own keys are only chosen
+        eng->setCapture(true);
+        stopKeys(true);
+        stopKeys(false);
+        QCOMPARE(stops.size(), 0);
+        QVERIFY(caught.size() >= 3);
+        // the key tester keeps every key and looks at them as well: the stop still works
+        int tester = 0;
+        eng->setWatch(&tester, true);
+        stopKeys(true);
+        QCOMPARE(stops.size(), 1);
+        stopKeys(false);
+        eng->setWatch(&tester, false);
+        eng->setCapture(false);
+    }
     void deviceRules() {
         DeviceRules r;
         QVector<Device> here;
@@ -811,6 +834,39 @@ private slots:
         QCOMPARE(ran(), 1);
     }
 
+    void onlyInOneWindow() {  // a macro for one program leaves its key alone everywhere else
+        Macro &m = add({tap("A")});
+        m.triggers = {Trigger{newId(), QStringLiteral("hotkey"), {{"keys", "F15"}, {"block", true}}, true}};
+        m.constraints = {Condition{QStringLiteral("active"), {{"win", "exe:game.exe"}}, false}};
+        eng->rebuild();
+        Win::Info other, game;
+        other.hwnd = 1, other.exe = QStringLiteral("notepad.exe"), other.title = QStringLiteral("Notes");
+        game.hwnd = 2, game.exe = QStringLiteral("game.exe"), game.title = QStringLiteral("The game");
+        Hook &h = eng->hook();
+        eng->setFrontWindow(other);
+        QVERIFY(eng->waitsForWindow(m));
+        QVERIFY(!h.simulate(K("F15"), true));   // it reaches the program
+        QVERIFY(!h.simulate(K("F15"), false));
+        QCOMPARE(ran(), 0);
+        eng->setFrontWindow(game);
+        QVERIFY(!eng->waitsForWindow(m));
+        QVERIFY(h.simulate(K("F15"), true));
+        QVERIFY(h.simulate(K("F15"), false));
+        // the other way round: everywhere but there
+        lib->macros.last().constraints = {Condition{QStringLiteral("active"), {{"win", "exe:game.exe"}}, true}};
+        eng->rebuild();
+        QVERIFY(!h.simulate(K("F15"), true));
+        h.simulate(K("F15"), false);
+        eng->setFrontWindow(other);
+        QVERIFY(h.simulate(K("F15"), true));
+        h.simulate(K("F15"), false);
+        // a window worked out while it runs can't be known beforehand
+        lib->macros.last().constraints = {Condition{QStringLiteral("active"), {{"win", "{name}"}}, false}};
+        eng->rebuild();
+        QVERIFY(!eng->waitsForWindow(lib->macros.last()) && h.simulate(K("F15"), true));
+        h.simulate(K("F15"), false);
+        ran();
+    }
     void keysUnheard() {  // Windows leaves out the hook of a program that reads raw input and has its own window in front
         plug(fakeDevices());
         deviceMacro("F15", {{QStringLiteral("kb:1234:0001"), QStringLiteral("Alpha"), true, false}});
@@ -855,6 +911,100 @@ private slots:
         QVERIFY(!h.wasTold(K("F15"), 0x66, true, t + 400000));  // another program kept that one
     }
 
+    // ------------------------------------------------------------------------------------------ ready-made macros
+    void readyMade() {  // every one of them is put together properly
+        QSet<QString> ids;
+        QStringList bad;
+        int game = 0, flows = 0;
+        for (const Recipe &r : library()) {
+            (r.side == QLatin1String("game") ? game : flows)++;
+            if (ids.contains(r.id)) bad << r.id + QStringLiteral(": twice");
+            ids.insert(r.id);
+            if (const QString err = Ready::check(r); !err.isEmpty()) bad << r.side + QLatin1Char(' ') + r.cat + QStringLiteral(" › ") + r.name + QStringLiteral(": ") + err;
+            for (const Param &p : r.params)
+                if ((p.type == PT::Key && !Keys::fromName(p.def.toString())) || (p.type == PT::Combo && !p.def.toString().isEmpty() && !Keys::Combo::parse(p.def.toString()).valid())) bad << r.name + QStringLiteral(": no key: ") + p.def.toString();
+        }
+        for (const Recipe &r : recipes())
+            if (ids.contains(r.id)) bad << r.id;
+        qInfo("%d macros for games, %d flows beside the %d made in the program", game, flows, int(recipes().size()));
+        QVERIFY2(bad.isEmpty(), qPrintable(QStringLiteral("%1 of them:\n").arg(bad.size()) + bad.mid(0, 60).join(QLatin1Char('\n'))));
+        QVERIFY(game >= 300 && flows >= 200);
+    }
+    void readySettings() {  // what is set before it's added gets where it belongs
+        const Recipe *r = nullptr;
+        for (const Recipe &x : library())
+            if (x.name == QLatin1String("Auto-run") && x.side == QLatin1String("game")) r = &x;
+        QVERIFY(r);
+        Macro m = readyMacro(*r, {{"run", "Up"}, {"hotkey", "Ctrl+F7"}, {"only", "exe:game.exe"}});
+        QCOMPARE(m.actions.first().p.value("key").toString(), QStringLiteral("Up"));
+        QCOMPARE(m.triggers.first().p.value("keys").toString(), QStringLiteral("Ctrl+F7"));
+        QVERIFY(m.triggers.first().on && m.constraints.size() == 1 && m.constraints[0].p.value("win").toString() == QLatin1String("exe:game.exe"));
+        QVERIFY(m.play.mode == PlayMode::Toggle && m.side.isEmpty());
+        m = readyMacro(*r, {{"hotkey", ""}});
+        QVERIFY(m.triggers.isEmpty() && m.constraints.isEmpty() && m.actions.first().p.value("key").toString() == QLatin1String("W"));
+        for (const char *k : {"C", "Space", "Tab", "Num1", "WheelUp", "LButton", "Shift+4", "Comma", "LShift"}) QVERIFY2(typedWith(QLatin1String(k)), k);
+        for (const char *k : {"F6", "Ctrl+C", "Alt+D", "XButton1", "CapsLock", "NumLock", "PadA", "Win+Alt+S", ""}) QVERIFY2(!typedWith(QLatin1String(k)), k);
+        for (const Recipe &x : library())  // numbers stay numbers
+            if (x.name == QLatin1String("Double jump")) {
+                m = readyMacro(x, {{"gap", 250}});
+                QVERIFY(m.actions[1].p.value("ms").isDouble() && m.actions[1].p.value("ms").toDouble() == 250);
+            }
+    }
+    void readyGames() {  // they run, send something, and let go of everything when they're stopped
+        QTemporaryDir files;
+        QStringList bad;
+        int n = 0, sent = 0;
+        static const QStringList quiet{QStringLiteral("run.open"), QStringLiteral("run.command"), QStringLiteral("proc.kill"), QStringLiteral("sys.power"), QStringLiteral("sys.volume"), QStringLiteral("sys.media"), QStringLiteral("screen.shot"), QStringLiteral("clip.set"), QStringLiteral("clip.copy"), QStringLiteral("zip.make"), QStringLiteral("zip.open"), QStringLiteral("file.delete")};
+        QVector<const Recipe *> all = ready(QStringLiteral("game"));
+        for (int from = 0; from < all.size(); from += 14) {
+            lib->macros.clear();
+            QHash<QString, const Recipe *> by;
+            QSet<QString> inputs;
+            for (int i = from; i < qMin<int>(from + 14, all.size()); ++i) {
+                QJsonObject with;
+                for (const Param &p : all[i]->params) {
+                    if (p.type == PT::SaveFile) with[p.id] = QDir::toNativeSeparators(files.filePath(QStringLiteral("%1.txt").arg(i)));
+                    if (p.type == PT::Folder) with[p.id] = QDir::toNativeSeparators(files.filePath(QStringLiteral("f%1").arg(i)));
+                }
+                Macro m = readyMacro(*all[i], with);
+                m.id = newId();
+                for (Action &a : m.actions)
+                    if (quiet.contains(a.type) || a.type.startsWith(QLatin1String("win."))) a.on = false;
+                    else if (a.type.startsWith(QLatin1String("key.")) || a.type.startsWith(QLatin1String("mouse.")) || a.type == QLatin1String("text.type")) inputs.insert(m.id);
+                by.insert(m.id, all[i]);
+                lib->macros.append(m);
+            }
+            eng->rebuild();
+            out->clear();
+            QSignalSpy ended(eng, &Engine::runEnded);
+            for (const Macro &m : std::as_const(lib->macros)) eng->startMacro(m.id, {});
+            QTest::qWait(260);
+            eng->stopAll();
+            QTRY_VERIFY_WITH_TIMEOUT(!eng->anythingRuns(), 5000);
+            QTest::qWait(10);
+            QCOMPARE(ended.size(), lib->macros.size());
+            for (const auto &x : ended) {
+                ++n;
+                if (!x[2].toString().isEmpty() && !x[2].toString().contains(QLatin1String("topped"))) bad << by[x[1].toString()]->name + QStringLiteral(": ") + x[2].toString();
+            }
+            QHash<QString, int> down;
+            const QStringList what = out->log().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            for (const QString &l : what) {
+                if (l.startsWith(QLatin1Char('+'))) down[l.mid(1)] = 1;
+                else if (l.startsWith(QLatin1Char('-'))) down[l.mid(1)] = 0;
+                sent += l.startsWith(QLatin1Char('+'));
+            }
+            for (auto i = down.cbegin(); i != down.cend(); ++i)
+                if (i.value()) bad << i.key() + QStringLiteral(" is still down, after one of: ") + [&] {
+                    QStringList l;
+                    for (const Recipe *r : std::as_const(by)) l << r->name;
+                    return l.join(QStringLiteral(", "));
+                }();
+        }
+        qInfo("%d ran, %d presses", n, sent);
+        QVERIFY2(bad.isEmpty(), qPrintable(QStringLiteral("%1:\n").arg(bad.size()) + bad.mid(0, 40).join(QLatin1Char('\n'))));
+    }
+
     // ------------------------------------------------------------------------------------------- customising
     void styles() {  // whatever someone chooses, it can be read
         for (const char *base : {"dark", "black", "soft", "light"})
@@ -874,8 +1024,8 @@ private slots:
         // the one it comes with isn't touched
         const auto d = Theme::tones(Theme::Style());
         QCOMPARE(d.accent.name(), QStringLiteral("#ff7a3d"));
-        QCOMPARE(d.dim.name(), QStringLiteral("#8b8b93"));
-        QCOMPARE(d.selected.name(), QStringLiteral("#3a2a22"));
+        QCOMPARE(d.dim.name(), QStringLiteral("#a0a0aa"));
+        QCOMPARE(d.selected.name(), QStringLiteral("#412a22"));
         Theme::Style s;
         s.base = QStringLiteral("light"), s.corners = QStringLiteral("round"), s.spacing = QStringLiteral("roomy"), s.accent = QColor(1, 2, 3);
         Theme::saveStyle(lib->dir(), s);
@@ -887,9 +1037,10 @@ private slots:
         QVERIFY(Theme::loadStyle(lib->dir()).base == QLatin1String("dark") && Theme::loadStyle(lib->dir()).accent == QColor(0xff, 0x7a, 0x3d));
     }
     void customDefaults() {
-        QCOMPARE(Custom::pages(lib), Custom::allPages());
+        QCOMPARE(Custom::pages(lib).mid(0, 3).join(QLatin1Char(' ')), QStringLiteral("macros ready bindings"));
+        QCOMPARE(Custom::pages(lib).size(), Custom::allPages().size());
         lib->setSetting(QStringLiteral("custPages"), QStringList{QStringLiteral("devices"), QStringLiteral("devices"), QStringLiteral("x")});
-        QCOMPARE(Custom::pages(lib).join(QLatin1Char(' ')), QStringLiteral("macros devices flows recipes scripts data runs"));  // from before there were those
+        QCOMPARE(Custom::pages(lib).join(QLatin1Char(' ')), QStringLiteral("macros ready devices flows recipes scripts data runs assist akeys amouse apad atry aprof"));  // from before there were those
         QCOMPARE(Custom::quick(lib), Custom::standardQuick());
         for (const QString &t : Custom::standardQuick()) QVERIFY2(actionDefs().find(t), qPrintable(t));
         lib->setSetting(QStringLiteral("custQuick"), QStringList());
@@ -4039,6 +4190,7 @@ static int clipboardTest() {
 }
 
 int main(int argc, char **argv) {
+    qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     if (argc > 1 && !strcmp(argv[1], "--clipboard")) return clipboardTest();
     qputenv("QT_QPA_PLATFORM", "windows");
     QGuiApplication app(argc, argv);

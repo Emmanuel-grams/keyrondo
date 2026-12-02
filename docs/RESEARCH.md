@@ -149,6 +149,17 @@ mails, audit papers, price watching, booking confirmations, support mail, filing
 checks, project workspaces, columns into SQL lists, window layouts…). They became the 46 recipes; what needs a cloud service or an
 ERP system was left out.
 
+### What macros people share (2.1)
+
+Collections were read for what people really use, and remade with Keyrondo's own actions; no code was taken over. For work: more than 200
+VBA macros for Excel, Word, PowerPoint and Outlook†, the showcase and the well-known scripts of AutoHotkey†, some 300 small PowerShell scripts†, macros for
+Keyboard Maestro and the Stream Deck†, flows for Power Automate†. For games: clickers, farming and fishing for survival games†, power and docking for
+space simulators†, quick menus of open worlds†, pit commands of racing simulators†, cancelling animations in farming games†, chat commands that action RPGs allow†,
+motions and links of fighting games, holding instead of pressing and the other way round†, timers and stream scenes.
+
+Games differ in what they allow. Many action RPGs want one action for one key†; competitive shooters forbid automatic fire and movement; farming
+while away is against the rules of most servers. So each one says what it's for, and what aims, shoots or hides by itself isn't there.
+
 ### Decisions
 
 - **Office through its own interface** (COM), in instances of its own: works with the Office that is installed, shows nothing, closes itself. Tried with Microsoft 365.
@@ -208,4 +219,11 @@ AutoHotkey [Send](https://www.autohotkey.com/docs/v2/lib/Send.htm), [Hotkeys](ht
 [UiPath: project organisation](https://docs.uipath.com/studio/standalone/latest/user-guide/project-organization) ·
 [RPA use cases](https://aimultiple.com/robotic-process-automation-use-cases) and [more](https://innowise.com/blog/rpa-use-cases-examples/) ·
 [five AutoHotkey scripts for work](https://www.kdnuggets.com/5-autohotkey-scripts-for-data-scientists) ·
-[remote debugging in Chrome](https://developer.chrome.com/blog/remote-debugging-port)
+[remote debugging in Chrome](https://developer.chrome.com/blog/remote-debugging-port) ·
+Excel macros: [Excel Champs](https://excelchamps.com/blog/useful-macro-codes-for-vba-newcomers/), [Spreadsheet Planet](https://spreadsheetplanet.com/useful-excel-macro-examples/), [Trump Excel](https://trumpexcel.com/excel-macro-examples/), [Excel Off The Grid](https://exceloffthegrid.com/excel-vba-macros/) ·
+[Outlook samples](https://www.slipstick.com/outlook-developers/vba-samples/) ·
+[AutoHotkey showcase](https://www.autohotkey.com/docs/v2/scripts/index.htm), [awesome AutoHotkey](https://github.com/ahkscript/awesome-AutoHotkey), [15 scripts](https://www.maketecheasier.com/favorite-autohotkey-scripts/), [top scripts](https://www.alphr.com/top-autohotkey-scripts/) ·
+[PowerShell scripts](https://github.com/fleschutz/PowerShell) · [Keyboard Maestro library](https://wiki.keyboardmaestro.com/Macro_Library) · [Stream Deck ideas](https://www.elgato.com/explorer/products/stream-deck/how-to-be-more-productive-with-stream-deck/) ·
+[desktop flows](https://learn.microsoft.com/en-us/power-automate/desktop-flows/create-flow) · [RPA by department](https://www.hyland.com/en/resources/articles/rpa-use-cases) ·
+games: [clicker for survival](https://github.com/MMK21Hub/XAHK), [its tools](https://github.com/houdini101/AHK_Minecraft_Tools), [menus of an open world](https://github.com/2called-chaos/gtav-online-ahk), [power in space](https://forums.frontier.co.uk/threads/autohotkey-macros-for-pc-elite-mouse-keyboard-use.476640/), [farming](https://forums.stardewvalley.net/threads/a-better-animation-canceling-autohotkey-script.7391/), [pit macros](https://support.iracing.com/support/solutions/articles/31000170165-pit-macros-chat-commands),
+[what an action RPG allows](https://www.pathofexile.com/forum/view-thread/2077975), [holding a key](https://steamcommunity.com/app/526870/discussions/0/2527030866875288130), [special moves](https://audiomushroom.itch.io/fighting-game-special-input-trainer-beta), [one-handed play](https://www.rewasd.com/blog/post/custom-controller-layout-for-accessibility-for-one-handed-use), [guidelines](https://gameaccessibilityguidelines.com/?p=63)

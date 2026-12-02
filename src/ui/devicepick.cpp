@@ -24,7 +24,7 @@ DevicePick::DevicePick(FormContext *c, QWidget *parent) : QDialog(parent), m_c(c
     b->button(QDialogButtonBox::Cancel)->setFocusPolicy(Qt::TabFocus);
     l->addWidget(b);
     connect(b, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    c->engine->hook().setWatch(true, true);
+    c->engine->setWatch(this, true, true);
     c->engine->pads().acquire(true);
     connect(c->engine, &Engine::watched, this, [this](const HookEvent &e) {
         if (e.type == HookEvent::From && e.code && e.down && e.code != Keys::mouse(Keys::LButton) && !Keys::isWheel(e.code)) found(e.dev);
@@ -35,7 +35,7 @@ DevicePick::DevicePick(FormContext *c, QWidget *parent) : QDialog(parent), m_c(c
 }
 
 DevicePick::~DevicePick() {
-    m_c->engine->hook().setWatch(false, false);
+    m_c->engine->setWatch(this, false);
     m_c->engine->pads().release(true);
 }
 

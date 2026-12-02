@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 2.0.1 LANGUAGES CXX RC)
+project(Keyrondo VERSION 3.2.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,13 +19,14 @@ configure_file(src/app.rc.in "${CMAKE_BINARY_DIR}/generated/app.rc" @ONLY)
 configure_file(assets/keyrondo.ico "${CMAKE_BINARY_DIR}/generated/keyrondo.ico" COPYONLY)
 
 file(GLOB AUTO_SOURCES CONFIGURE_DEPENDS src/auto/*.cpp src/auto/*.h)
-add_library(egcore STATIC ${AUTO_SOURCES}
+file(GLOB ASSIST_SOURCES CONFIGURE_DEPENDS src/assist/*.cpp src/assist/*.h)
+add_library(egcore STATIC ${AUTO_SOURCES} ${ASSIST_SOURCES}
   src/core/keys.cpp src/core/expr.cpp src/core/model.cpp src/core/model.h src/core/schema.cpp
   src/core/defs.cpp src/core/defs_input.cpp src/core/defs_flow.cpp src/core/defs_desktop.cpp
   src/core/defs_conditions.cpp src/core/defs_triggers.cpp src/core/device.cpp src/core/device.h src/core/pad.cpp src/core/pad.h src/core/fast.cpp src/core/frames.cpp src/core/frames.h src/core/interchange.cpp src/core/updater.cpp src/core/updater.h
   src/engine/clock.cpp src/engine/output.cpp src/engine/winutil.cpp src/engine/screen.cpp src/engine/ocr.cpp
   src/engine/run.cpp src/engine/hook.cpp src/engine/engine.cpp src/engine/engine.h
-  src/engine/speedtest.cpp src/engine/speedtest.h src/engine/gameprobe.cpp src/engine/gametest.cpp src/engine/gametest.h src/engine/framewatch.cpp src/engine/framewatch.h src/engine/presenttrace.cpp src/engine/presenttrace.h src/engine/frametap.h src/engine/takeover.cpp src/engine/takeover.h src/engine/devices.cpp src/engine/devices.h src/engine/padreader.cpp src/engine/padreader.h src/engine/keystats.cpp src/engine/keystats.h src/engine/monitors.cpp src/engine/monitors.h src/engine/recorder.cpp src/engine/recorder.h)
+  src/engine/speedtest.cpp src/engine/speedtest.h src/engine/gameprobe.cpp src/engine/gametest.cpp src/engine/gametest.h src/engine/framewatch.cpp src/engine/framewatch.h src/engine/presenttrace.cpp src/engine/presenttrace.h src/engine/frametap.h src/engine/takeover.cpp src/engine/takeover.h src/engine/devices.cpp src/engine/devices.h src/engine/padreader.cpp src/engine/padreader.h src/engine/keystats.cpp src/engine/keystats.h src/engine/monitors.cpp src/engine/monitors.h src/engine/recorder.cpp src/engine/recorder.h src/engine/assistant.cpp src/engine/assistant.h src/engine/assistlive.h src/engine/compat.cpp src/engine/compat.h)
 target_include_directories(egcore PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(egcore PUBLIC UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00 _USE_MATH_DEFINES QT_NO_CAST_TO_ASCII)
 target_link_libraries(egcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network
@@ -38,6 +39,12 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/main.cpp")
   file(GLOB UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp src/ui/*.h)
   add_library(egui STATIC ${UI_SOURCES})
   target_link_libraries(egui PUBLIC egcore Qt6::Widgets)
+  # check marks and arrows of the style sheet, at 100 % and 200 % (Freepad's)
+  qt_add_resources(egui "uiimages" PREFIX "/ui" BASE src/ui/images FILES
+    src/ui/images/check-dark.png src/ui/images/check-dark@2x.png src/ui/images/check-light.png src/ui/images/check-light@2x.png
+    src/ui/images/down-dark.png src/ui/images/down-dark@2x.png src/ui/images/down-light.png src/ui/images/down-light@2x.png
+    src/ui/images/left-dark.png src/ui/images/left-dark@2x.png src/ui/images/left-light.png src/ui/images/left-light@2x.png
+    src/ui/images/right-dark.png src/ui/images/right-dark@2x.png src/ui/images/right-light.png src/ui/images/right-light@2x.png)
   # on its own, without include folders: windres can't take paths with spaces in them
   add_library(egrc OBJECT "${CMAKE_BINARY_DIR}/generated/app.rc")
   set_target_properties(egrc PROPERTIES AUTOMOC OFF LINKER_LANGUAGE CXX)
@@ -58,6 +65,14 @@ if(TARGET egui)
   add_executable(egshots tests/shots.cpp)
   target_link_libraries(egshots PRIVATE egui Qt6::Test)
 endif()
+
+# Assistance: its filters with made-up input and a clock of their own, and the engine with a fake output
+add_executable(egassist tests/assist.cpp)
+target_link_libraries(egassist PRIVATE egcore Qt6::Test)
+if(TARGET egui)
+  target_link_libraries(egassist PRIVATE egui)
+endif()
+add_test(NAME egassist COMMAND egassist)
 
 add_executable(egbench EXCLUDE_FROM_ALL tests/bench.cpp)
 target_link_libraries(egbench PRIVATE egcore)

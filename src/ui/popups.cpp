@@ -75,14 +75,10 @@ InsertPopup::InsertPopup(QWidget *parent) : FloatFrame(parent, Qt::Popup | Qt::F
     l->addWidget(m_tree, 1);
     const QStringList cats = actionDefs().categories();
     for (const QString &c : cats) {
-        auto *top = new QTreeWidgetItem(m_tree, {c.toUpper()});
+        auto *top = new QTreeWidgetItem(m_tree, {c});
         top->setFlags(Qt::ItemIsEnabled);
         top->setForeground(0, Theme::TEXT_DIM);
-        QFont f = font();
-        f.setPixelSize(10);
-        f.setBold(true);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 1);
-        top->setFont(0, f);
+        top->setFont(0, Theme::font(Theme::Type::Strong));
         for (const Def &d : actionDefs().all()) {
             if (d.cat != c || d.id == QLatin1String("flow.end") || d.id == QLatin1String("br.pick")) continue;
             auto *it = new QTreeWidgetItem(top, {d.name});

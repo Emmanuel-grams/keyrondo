@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "core/keys.h"
+#include "engine/assistlive.h"
 #include "engine/clock.h"
 
 struct HookEvent {
@@ -84,6 +85,10 @@ public:
     bool light() const { return m_light; }
     bool working() const { return m_keyboard.load() != nullptr; }
     bool resting() const { return m_watchQuiet; }  // keys are being checked
+    // What the hand presses goes to the dispatcher as Seen, without raw input and without changing anything: for tools that
+    // show keys.
+    void setSee(bool on);
+    bool rawKeysOn() const { return m_rawKeysOn; }
     bool seesMouse() const { return m_mouse.load() != nullptr; }
 
     // the queue, for the thread that handles the events
@@ -96,6 +101,35 @@ public:
     std::function<bool(int dev, const QStringList &rules)> fits;
     // Sends what had been kept from programs after all.
     std::function<void(Keys::Code c, bool down, int wheel)> resend;
+
+    // ---- Assistance: works on the user's own input before anything else here sees it. Null: off.
+    void setAssist(std::shared_ptr<AssistLive> a);
+    bool assisted() const { return m_assistOn; }
+    void setLocked(qint64 untilUs);       // keyboard and mouse do nothing until then (cleaning); Ctrl+Alt+Shift ends it
+    bool locked() const { return m_lockedUntil > Clock::us(); }
+    void releaseStuck();                  // keys Windows still takes for held, that nobody holds
+    std::atomic<int> pressedLeft{0}, pressedRight{0}, clicked{0};   // for Strain
+    // What Assistance does, counted on the hook's thread, for the Overview to read now and then.
+    struct Counts {
+        std::atomic<quint32> keys{0}, clicks{0};      // pressed by the hand
+        std::atomic<quint32> in{0}, changed{0};       // keys and buttons Assistance looked at; those it held back or added to
+        std::atomic<quint32> moves{0}, moved{0};      // pointer movements; those it changed
+        static constexpr int Kept = 64;
+        std::atomic<qint32> delay[Kept];              // us, of keys that were held back and let out later
+        std::atomic<quint32> delays{0};
+        std::atomic<qint32> costNs{0};                // what the last key cost Assistance, in ns
+        Counts() {
+            for (auto &d : delay) d = 0;
+        }
+    };
+    Counts counts;
+    bool handHeld(Keys::Code c) const { return m_phys[slot(c)]; }   // held by the hand
+    bool sentHeld(Keys::Code c) const { return m_sent[slot(c)]; }   // held as far as programs go, after Assistance
+    // Sends what Assistance lets out. Tests replace it.
+    std::function<void(const Assist::Ev &e)> assistSend;
+    // Tests: a key as it comes from a keyboard, through Assistance and the matching. True: kept from programs.
+    bool simulateAssisted(Keys::Code c, bool down, quint32 scan = 0, bool repeat = false);
+    void simulateAssistTime(qint64 us) { assistTick(us); }
 
     // Feeds an event through the matching, as if it came from Windows (tests). True: swallowed.
     enum { Ask = -2 };  // the device isn't known yet: raw input will say
@@ -121,6 +155,12 @@ private:
     bool rawOn(Keys::Code c) const;
     void seen(Keys::Code c, bool down, bool repeat, quint32 scan, qint64 us, int how);
     void loop();
+    int assistKey(Keys::Code c, bool down, bool repeat, quint32 scan, qint64 us, bool caps);
+    void assistOut(const Assist::Ev &e, bool caps);
+    void assistTick(qint64 us);
+    void assistSwap();
+    void armTimer();
+    bool lockedNow(Keys::Code c, bool down);
     void install();
     void uninstall();
     void updateMouse();
@@ -186,4 +226,19 @@ private:
     std::deque<HookEvent> m_queue;
     std::mutex m_queueLock;
     Clock::Signal m_ready;
+
+    // Assistance; m_assist only on the hook's thread
+    std::shared_ptr<AssistLive> m_assist, m_assistNext;
+    std::mutex m_assistLock;
+    std::atomic<bool> m_assistOn{false}, m_assistMouse{false}, m_assistRaw{false};
+    std::atomic<qint64> m_lockedUntil{0};
+    std::atomic<bool> m_phys[Slots];      // held by the hand, whatever Assistance made of it
+    std::atomic<bool> m_sent[Slots];      // what Assistance let out of it
+    qint64 m_heldAt[Slots] = {};          // held back since; 0: not
+    bool m_heldDown[Slots] = {};
+    std::atomic<bool> m_see{false};
+    bool watching() const { return m_watch || m_see; }
+    std::deque<Assist::Ev> m_after;       // to be sent once the hook has let the key it was called for go on
+    QPointF m_frac, m_rawFrac;
+    void *m_timer = nullptr;
 };

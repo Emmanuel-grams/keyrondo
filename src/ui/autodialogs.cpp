@@ -277,7 +277,7 @@ bool answerMore(const std::shared_ptr<AskRequest> &r, QWidget *parent) {
         d->setWindowTitle(w.value("macro").toString().isEmpty() ? QStringLiteral("Keyrondo") : w.value("macro").toString());
         auto *t = new QLabel(title);
         t->setWordWrap(true);
-        t->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600;"));
+        Theme::type(t, Theme::Type::Subtitle);
         l->addWidget(t);
         auto *f = new AskForm(w.value("fields").toString());
         if (f->fields() > 10) {

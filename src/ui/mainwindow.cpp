@@ -10,16 +10,23 @@
 #include <QDir>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QSettings>
 #include <QShortcut>
+#include <QSplitter>
+#include <functional>
 #include <QStatusBar>
+#include <QTimer>
 #include <QVBoxLayout>
+#include <QWindow>
 
+#include "assist/defs.h"
 #include "core/defs.h"
+#include "engine/assistant.h"
 #include "engine/winutil.h"
 #include "ui/access.h"
 #include "ui/credits.h"
@@ -49,7 +56,8 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     m_devices = new DevicesPage(&m_ctx);
     m_activity = new ActivityPage(&m_ctx);
     m_flows = new MacroPage(&m_autoCtx, &m_hud, QStringLiteral("auto"));
-    m_recipes = new RecipePage(&m_autoCtx);
+    m_recipes = new RecipePage(&m_autoCtx, QStringLiteral("auto"));
+    m_ready = new RecipePage(&m_ctx, QStringLiteral("game"));
     m_scripts = new ScriptPage(&m_autoCtx);
     m_data = new DataPage(&m_autoCtx);
     m_runsPage = new RunsPage(&m_autoCtx);
@@ -59,14 +67,41 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     m_undo.setActiveStack(m_macros->doc()->undo());
     for (MacroPage *p : {m_macros, m_flows}) connect(p, &MacroPage::openOther, this, &MainWindow::openMacro);
     connect(m_flows, &MacroPage::wantRecipes, this, [this] { setPage(QStringLiteral("recipes")); });
+    connect(m_tools, &ToolsPage::useInMacro, this, [this](const Action &a) {   // into the macro or flow of the side that's shown
+        setPage(m_auto ? QStringLiteral("flows") : QStringLiteral("macros"));
+        cur()->insertMade(a);
+    });
     connect(m_flows, &MacroPage::wantRuns, this, [this](const QString &id) {
         setPage(QStringLiteral("runs"));
         m_runsPage->showFlow(id);
     });
-    connect(m_recipes, &RecipePage::openFlow, this, &MainWindow::openMacro);
+    for (RecipePage *p : {m_recipes, m_ready}) connect(p, &RecipePage::openFlow, this, &MainWindow::openMacro);
     connect(m_scripts, &ScriptPage::openFlow, this, &MainWindow::openMacro);
     connect(m_runsPage, &RunsPage::openFlow, this, &MainWindow::openMacro);
     m_quick = new QuickRun(engine);
+    m_assistModel = new AssistModel(&m_ctx, this);
+    m_aOver = new AssistOverview(m_assistModel);
+    m_aKeys = new AssistFeatures(m_assistModel, QStringLiteral("keys"));
+    m_aMouse = new AssistFeatures(m_assistModel, QStringLiteral("mouse"));
+    m_aPad = new AssistFeatures(m_assistModel, QStringLiteral("pad"));
+    m_aTry = new AssistTry(m_assistModel);
+    m_aProf = new AssistProfiles(m_assistModel);
+    connect(m_assistModel, &AssistModel::wantPage, this, [this](const QString &k) { setPage(k); });
+    connect(m_assistModel, &AssistModel::wantFeature, this, [this](const QString &k, const QString &id) {
+        setPage(k);
+        assistPage(k == QLatin1String("amouse") ? QStringLiteral("mouse") : k == QLatin1String("apad") ? QStringLiteral("pad") : QStringLiteral("keys"))->select(id);
+    });
+    connect(m_assistModel, &AssistModel::wantMeasure, this, [this] {
+        setPage(QStringLiteral("atry"));
+        m_aTry->startMeasuring();
+    });
+    m_glide = new GlideOverlay;
+    connect(engine->assistant(), &Assistant::glide, this, [this] {
+        const Assist::Settings s = m_e->assistant()->settings();
+        const Assist::Feature g = Assist::feature(s.profiles.value(m_e->assistant()->profileIndex()).f, "glide");
+        m_glide->step(g.num("speed", 300));
+    });
+    connect(engine->assistant(), &Assistant::breakDue, this, [this](int m) { say(QStringLiteral("You've been at it for %1 minutes: time for a short break").arg(m), 5000); });
 
     m_tabs = new QTabBar;
     m_tabs->setObjectName(QStringLiteral("pageTabs"));
@@ -80,15 +115,19 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     const struct {
         const char *icon, *name, *tip;
         QWidget *w;
-    } pages[] = {{"bolt", "Macros", "Record, edit and play (Ctrl+1)", m_macros}, {"keyboard", "Bindings", "What each key does, per program (Ctrl+2)", m_bind}, {"text", "Text", "Abbreviations that turn into text (Ctrl+3)", m_text},
-                 {"tools", "Tools", "Auto clicker, pointer details, key tester (Ctrl+4)", m_tools}, {"activity", "Activity", "What's running, triggers, variables, log (Ctrl+5)", m_activity}, {"game", "Devices", "What's connected; checks of keyboard, mouse and controllers (Ctrl+6)", m_devices},
-                 {"branch", "Flows", "Automations across programs: build, check and run them", m_flows}, {"library", "Recipes", "Finished flows to start from", m_recipes}, {"terminal", "Scripts", "AutoHotkey, PowerShell, Python and more", m_scripts},
-                 {"variable", "Data", "Variables, passwords and work lists", m_data}, {"history", "Runs", "What ran, how long it took, what went wrong", m_runsPage}};
+    } pages[] = {{"bolt", "Macros", "Record, edit and play", m_macros}, {"keyboard", "Bindings", "What each key does, per program", m_bind}, {"text", "Text", "Abbreviations that turn into text", m_text},
+                 {"tools", "Tools", "Auto clicker, pointer details, key tester", m_tools}, {"activity", "Activity", "What's running, triggers, variables, log", m_activity}, {"game", "Devices", "What's connected; checks of keyboard, mouse and controllers", m_devices},
+                 {"branch", "Flows", "Automations across programs: build, check and run them", m_flows}, {"library", "Recipes", "Hundreds of finished flows to start from", m_recipes}, {"terminal", "Scripts", "AutoHotkey, PowerShell, Python and more", m_scripts},
+                 {"variable", "Data", "Variables, passwords and work lists", m_data}, {"history", "Runs", "What ran, how long it took, what went wrong", m_runsPage},
+                 {"library", "Ready-made", "Hundreds of finished macros for games, to be set to your keys", m_ready},
+                 {"shield", "Overview", "Assistance on or off, what it changed, where it works", m_aOver}, {"keyboard", "Keyboard", "SOCD, overlaps, taps, holding, keys off", m_aKeys},
+                 {"mouse", "Mouse", "Steadiness, angle snapping, aim help, clicks, wheel, monitors", m_aMouse}, {"game", "Controller", "A controller as keyboard and mouse, sticks, triggers, SOCD", m_aPad},
+                 {"target", "Try it", "Before and after, side by side; measure me", m_aTry}, {"profile", "Profiles", "One for each program or game, and presets", m_aProf}};
     int n = 0;
     for (const auto &p : pages) {
         m_tabs->addTab(Theme::icon(QString::fromLatin1(p.icon)), QString::fromLatin1(p.name));
         m_tabs->setTabData(n, n);
-        m_tabs->setTabToolTip(n, QString::fromLatin1(p.tip));
+        m_tips << QString::fromLatin1(p.tip);
         m_pages->addWidget(p.w);
         ++n;
     }
@@ -104,8 +143,12 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         // the selected tab's icon is the orange one
         for (int k = 0; k < m_tabs->count(); ++k) m_tabs->setTabIcon(k, Theme::icon(Custom::pageIcon(keyAt(k)), 16, k == i ? Theme::ACCENT : Theme::TEXT_DIM));
         const int page = pageAt(i);
-        m_last[m_auto] = page;
+        if (m_assist) m_lastAssist = page;
+        else m_last[m_auto] = page;
+        Motion::Change turn(m_pages, page != m_pages->currentIndex());
         m_pages->setCurrentIndex(page);
+        turn.play(m_way, m_way == Motion::Way::Up ? Motion::FAST : Motion::NORMAL);
+        m_way = Motion::Way::Up;
         if (page == 8) m_scripts->refresh();
         if (page == 1) m_bind->refresh();
         if (page == 2) m_text->refresh();
@@ -118,9 +161,15 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     auto *top = new QWidget;
     top->setObjectName(QStringLiteral("topRow"));
     top->setAttribute(Qt::WA_StyledBackground);
+    top->setFixedHeight(Theme::H_TOP);
     auto *tl = new QHBoxLayout(top);
-    tl->setContentsMargins(8, 3, 4, 1);
-    tl->setSpacing(10);
+    tl->setContentsMargins(6, 0, 4, 0);
+    tl->setSpacing(8);
+    m_menuBtn = Theme::iconButton(QStringLiteral("menu"), QStringLiteral("Menu (Alt)"), 16);
+    m_menuBtn->setObjectName(QStringLiteral("menuButton"));
+    m_menuBtn->setFixedSize(36, 30);
+    m_menuBtn->setPopupMode(QToolButton::InstantPopup);
+    tl->addWidget(m_menuBtn, 0, Qt::AlignVCenter);
     auto *sw = new QFrame;
     sw->setObjectName(QStringLiteral("sideSwitch"));
     auto *swl = new QHBoxLayout(sw);
@@ -128,9 +177,11 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     swl->setSpacing(2);
     m_gameBtn = new QPushButton(QStringLiteral("Gaming"));
     m_autoBtn = new QPushButton(QStringLiteral("Automation"));
+    m_assistBtn = new QPushButton(QStringLiteral("Assistance"));
     m_gameBtn->setToolTip(QStringLiteral("Macros, key bindings, controllers (Alt+1)"));
     m_autoBtn->setToolTip(QStringLiteral("Flows across programs, scripts, recipes (Alt+2)"));
-    for (auto *b : {m_gameBtn, m_autoBtn}) {
+    m_assistBtn->setToolTip(QStringLiteral("Input assistance for keyboard, mouse and controllers (Alt+3)"));
+    for (auto *b : {m_gameBtn, m_autoBtn, m_assistBtn}) {
         b->setObjectName(QStringLiteral("sideButton"));
         b->setCheckable(true);
         b->setAutoExclusive(true);
@@ -139,10 +190,14 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         swl->addWidget(b);
     }
     m_gameBtn->setChecked(true);
+    new Motion::Pill(sw, {m_gameBtn, m_autoBtn, m_assistBtn});  // the chosen side's pill slides
     connect(m_gameBtn, &QPushButton::clicked, this, [this] { setSide(false); });
     connect(m_autoBtn, &QPushButton::clicked, this, [this] { setSide(true); });
+    connect(m_assistBtn, &QPushButton::clicked, this, &MainWindow::setAssistSide);
     tl->addWidget(sw, 0, Qt::AlignVCenter);
-    tl->addWidget(m_tabs, 1);
+    tl->addSpacing(4);
+    tl->addWidget(m_tabs, 1, Qt::AlignBottom);
+    m_tabLine = new Motion::TabLine(m_tabs);
     cl->addWidget(top);
     const QSize room = screen()->availableGeometry().size();
     if (room.width() < 1300 || room.height() < 640) {  // everything bigger, or a small screen: what doesn't fit can be scrolled to
@@ -160,6 +215,7 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         auto *sc = new QShortcut(QKeySequence(QString::fromLatin1(k.first)), this);
         connect(sc, &QShortcut::activated, this, [this, k] { setSide(k.second); });
     }
+    connect(new QShortcut(QKeySequence(QStringLiteral("Alt+3")), this), &QShortcut::activated, this, &MainWindow::setAssistSide);
 
     // ---- status bar
     auto flat = [this](const QString &tip) {
@@ -176,9 +232,14 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     m_stateBtn = flat(QStringLiteral("Turn hotkeys, bindings and text snippets on or off"));
     m_runBtn = flat(QStringLiteral("Stop every macro"));
     m_profileBtn = flat(QStringLiteral("Profile"));
+    m_assistState = flat(QStringLiteral("Assistance: open its overview"));
+    connect(m_assistState, &QToolButton::clicked, this, [this] { setPage(QStringLiteral("assist")); });
+    connect(engine->assistant(), &Assistant::changed, this, &MainWindow::state);
     statusBar()->addPermanentWidget(m_front);
     m_version = flat(QStringLiteral("Updates"));
     statusBar()->setSizeGripEnabled(false);
+    statusBar()->setFixedHeight(Theme::H_STATUS);
+    m_toast = new Toast(central);
     connect(m_stateBtn, &QToolButton::clicked, this, [this] {
         if (m_e->blocked()) showGames();
         else m_e->setSuspended(!m_e->suspended());
@@ -200,7 +261,7 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     if (tray) buildTray();
 
     // ---- engine
-    connect(m_macros, &MacroPage::status, this, [this](const QString &s) { statusBar()->showMessage(s, 7000); });
+    for (MacroPage *p : {m_macros, m_flows}) connect(p, &MacroPage::status, this, [this](const QString &s) { m_toast->say(s); });
     connect(m_e, &Engine::stateChanged, this, &MainWindow::state, Qt::QueuedConnection);
     const auto nameOf = [this](const QString &id) {
         const Macro *m = m_lib->macro(id);
@@ -303,6 +364,7 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     const QString only = m_lib->setting(QStringLiteral("custSides")).toString();
     if (only == QLatin1String("auto") || (only != QLatin1String("game") && first <= 0 && start == QLatin1String("last") && s.value(QStringLiteral("auto")).toBool())) setSide(true);
     if (only == QLatin1String("game")) setSide(false);
+    if (only.isEmpty() && first <= 0 && start == QLatin1String("last") && s.value(QStringLiteral("assist")).toBool()) setAssistSide();
     if (Win::info(Win::active()).pid != quint32(QCoreApplication::applicationPid())) m_macros->setLastWindow(Win::active());
     state();
 }
@@ -317,10 +379,15 @@ QString MainWindow::keyAt(int tab) const { return Custom::allPages().value(pageA
 // Those of this side that are wanted. One that isn't is only there while it's looked at.
 void MainWindow::showTabs() {
     const QStringList shown = Custom::pages(m_lib);
-    const QString other = m_auto ? QStringLiteral("game") : QStringLiteral("auto");
+    const QString side = sideKey();
     for (int k = 0; k < m_tabs->count(); ++k) {
         const QString key = keyAt(k);
-        m_tabs->setTabVisible(k, k == m_tabs->currentIndex() || (shown.contains(key) && Custom::pageSide(key) != other));
+        m_tabs->setTabVisible(k, k == m_tabs->currentIndex() || (shown.contains(key) && Custom::onSide(key, side)));
+    }
+    for (int k = 0, n = 0; k < m_tabs->count(); ++k) {  // with the key it has now
+        if (!m_tabs->isTabVisible(k)) continue;
+        ++n;
+        m_tabs->setTabToolTip(k, m_tips.value(pageAt(k)) + (n <= 9 ? QStringLiteral(" (Ctrl+%1)").arg(n) : QString()));
     }
     if (m_tabs->count()) m_tabs->setTabText(0, m_tabs->tabText(0));  // the bar is laid out anew: hidden tabs leave gaps otherwise
 }
@@ -330,7 +397,8 @@ void MainWindow::orderTabs() {
     QStringList order = Custom::pages(m_lib);
     for (const QString &k : Custom::allPages())
         if (!order.contains(k)) order << k;
-    if (m_auto) std::stable_sort(order.begin(), order.end(), [](const QString &a, const QString &b) { return (Custom::pageSide(a) == QLatin1String("auto")) > (Custom::pageSide(b) == QLatin1String("auto")); });
+    const QString own = m_assist ? QStringLiteral("assist") : m_auto ? QStringLiteral("auto") : QString();
+    if (!own.isEmpty()) std::stable_sort(order.begin(), order.end(), [&](const QString &a, const QString &b) { return (Custom::pageSide(a) == own) > (Custom::pageSide(b) == own); });
     const QSignalBlocker b(m_tabs);  // the same page stays in front
     for (int to = 0; to < order.size(); ++to)
         for (int k = to; k < m_tabs->count(); ++k)
@@ -345,18 +413,42 @@ void MainWindow::setSide(bool automation) {
     if (only == QLatin1String("auto")) automation = true;
     if (only == QLatin1String("game")) automation = false;
     (automation ? m_autoBtn : m_gameBtn)->setChecked(true);
-    if (automation == m_auto) return;
+    const bool wasAssist = m_assist;
+    if (automation == m_auto && !wasAssist) return;
+    m_way = wasAssist || !automation ? Motion::Way::Right : Motion::Way::Left;
+    const Motion::Way way = m_way;
+    Motion::Change tabs(m_tabs);
+    m_assist = false;
     m_auto = automation;
     m_undo.setActiveStack(cur()->doc()->undo());
     if (m_macroMenu) m_macroMenu->setTitle(m_auto ? QStringLiteral("F&low") : QStringLiteral("&Macro"));
+    if (m_menuKeys.size() > 2) m_menuKeys[2]->setKey(QKeySequence(m_auto ? QStringLiteral("Alt+L") : QStringLiteral("Alt+M")));
     if (m_timelineAct) {
         m_timelineAct->setText(m_auto ? QStringLiteral("Variables and messages below") : QStringLiteral("Timeline"));
         m_timelineAct->setChecked(cur()->timelineVisible());
     }
-    const QString have = keyAt(m_tabs->currentIndex()), other = m_auto ? QStringLiteral("game") : QStringLiteral("auto");
+    const QString have = keyAt(m_tabs->currentIndex());
     orderTabs();
-    if (Custom::pageSide(have) == other) setPage(m_last[m_auto]);
+    if (!Custom::onSide(have, sideKey())) setPage(m_last[m_auto]);
+    m_way = Motion::Way::Up;
     showTabs();
+    m_tabLine->snap();
+    tabs.play(way, Motion::FAST);
+}
+
+void MainWindow::setAssistSide() {
+    m_assistBtn->setChecked(true);
+    if (m_assist) return;
+    m_way = Motion::Way::Left;
+    Motion::Change tabs(m_tabs);
+    m_assist = true;
+    const QString have = keyAt(m_tabs->currentIndex());
+    orderTabs();
+    if (!Custom::onSide(have, QStringLiteral("assist"))) setPage(m_lastAssist);
+    m_way = Motion::Way::Up;
+    showTabs();
+    m_tabLine->snap();
+    tabs.play(Motion::Way::Left, Motion::FAST);
 }
 
 void MainWindow::openMacro(const QString &id) {
@@ -374,7 +466,43 @@ QAction *MainWindow::act(QMenu *m, const QString &text, const QKeySequence &key,
     a->setCheckable(checkable);
     connect(a, &QAction::triggered, this, fn);
     m->addAction(a);
+    addAction(a);  // its keys work while the menu bar is hidden
     return a;
+}
+
+QMenu *MainWindow::topMenu(const QString &title) {
+    QMenu *m = menuBar()->addMenu(title);
+    m_mainMenu->addMenu(m);
+    const int at = int(title.indexOf(QLatin1Char('&')));
+    if (at >= 0 && at + 1 < title.size()) {  // Alt and its letter open it, also while the bar is hidden
+        auto *k = new QShortcut(QKeySequence(QStringLiteral("Alt+") + title.at(at + 1).toUpper()), this);
+        connect(k, &QShortcut::activated, this, [this, m] {
+            showMenuBar(true);
+            QTimer::singleShot(0, this, [this, m] { menuBar()->setActiveAction(m->menuAction()); });
+        });
+        m_menuKeys << k;
+    }
+    return m;
+}
+
+void MainWindow::showMenuBar(bool on) {
+    menuBar()->setVisible(on);
+    for (QShortcut *k : std::as_const(m_menuKeys)) k->setEnabled(!on);  // the bar has its own then
+}
+
+bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    // Alt on its own shows and hides the menu bar, as in Windows
+    if (e->type() == QEvent::KeyPress) m_altAlone = static_cast<QKeyEvent *>(e)->key() == Qt::Key_Alt && isActiveWindow() && !QApplication::activePopupWidget();
+    else if (e->type() == QEvent::MouseButtonPress) m_altAlone = false;
+    else if (e->type() == QEvent::KeyRelease && m_altAlone && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Alt && o == windowHandle()) {
+        m_altAlone = false;
+        if (!m_menuBarAct->isChecked()) {
+            showMenuBar(!menuBar()->isVisible());
+            if (menuBar()->isVisible() && !menuBar()->actions().isEmpty()) menuBar()->setActiveAction(menuBar()->actions().first());
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(o, e);
 }
 
 void MainWindow::buildMenus() {
@@ -385,7 +513,8 @@ void MainWindow::buildMenus() {
             fn();
         };
     };
-    QMenu *f = menuBar()->addMenu(QStringLiteral("&File"));
+    m_mainMenu = new QMenu(this);
+    QMenu *f = topMenu(QStringLiteral("&File"));
     act(f, QStringLiteral("New macro or flow"), seq("Ctrl+N"), onMacros([this] { cur()->newMacro(); }));
     act(f, QStringLiteral("Record a new macro"), seq("Ctrl+Shift+R"), onMacros([this] { cur()->recordNew(); }));
     f->addSeparator();
@@ -409,13 +538,14 @@ void MainWindow::buildMenus() {
     f->addSeparator();
     act(f, QStringLiteral("Quit"), seq("Ctrl+Q"), [this] { quit(); });
 
-    QMenu *e = menuBar()->addMenu(QStringLiteral("&Edit"));
+    QMenu *e = topMenu(QStringLiteral("&Edit"));
     auto *undo = m_undo.createUndoAction(this, QStringLiteral("Undo"));
     undo->setShortcut(QKeySequence::Undo);
     auto *redo = m_undo.createRedoAction(this, QStringLiteral("Redo"));
     redo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
     e->addAction(undo);
     e->addAction(redo);
+    addActions({undo, redo});
     e->addSeparator();
     act(e, QStringLiteral("Insert action…"), seq("Ctrl+I"), onMacros([this] { cur()->showInsert(); }));
     act(e, QStringLiteral("Duplicate actions"), seq("Ctrl+D"), [this] {
@@ -436,7 +566,7 @@ void MainWindow::buildMenus() {
     act(e, QStringLiteral("Duplicate macro"), {}, onMacros([this] { cur()->duplicate(); }));
     act(e, QStringLiteral("Delete macro…"), {}, onMacros([this] { cur()->removeMacro(); }));
 
-    QMenu *m = m_macroMenu = menuBar()->addMenu(QStringLiteral("&Macro"));
+    QMenu *m = m_macroMenu = topMenu(QStringLiteral("&Macro"));
     act(m, QStringLiteral("Play"), seq("F5"), onMacros([this] { cur()->play(); }));
     act(m, QStringLiteral("Pause / go on"), seq("F6"), onMacros([this] { cur()->pause(); }));
     act(m, QStringLiteral("Stop"), seq("Shift+F5"), onMacros([this] { cur()->stop(); }));
@@ -464,11 +594,12 @@ void MainWindow::buildMenus() {
     act(m, QStringLiteral("Speed of this PC…"), {}, [this] { showSpeed(false); });
     act(m, QStringLiteral("Speed of games…"), seq("Ctrl+G"), [this] { showGameSpeeds(); });
 
-    QMenu *v = menuBar()->addMenu(QStringLiteral("&View"));
+    QMenu *v = topMenu(QStringLiteral("&View"));
     act(v, QStringLiteral("Gaming\tAlt+1"), {}, [this] { setSide(false); });
     act(v, QStringLiteral("Automation\tAlt+2"), {}, [this] { setSide(true); });
+    act(v, QStringLiteral("Assistance\tAlt+3"), {}, [this] { setAssistSide(); });
     v->addSeparator();
-    for (const QString &k : Custom::allPages()) {
+    for (const QString &k : Custom::standardPages()) {
         if (k == QLatin1String("flows")) v->addSeparator();
         act(v, Custom::pageName(k), {}, [this, k] { setPage(k); });
     }
@@ -484,8 +615,13 @@ void MainWindow::buildMenus() {
         setPage(5);
         m_devices->show(2);
     });
+    v->addSeparator();
+    m_menuBarAct = act(v, QStringLiteral("Menu bar"), {}, [this] {
+        showMenuBar(m_menuBarAct->isChecked());
+        uiSettings(m_lib).setValue(QStringLiteral("menuBar"), m_menuBarAct->isChecked());
+    }, true);
 
-    QMenu *h = menuBar()->addMenu(QStringLiteral("&Help"));
+    QMenu *h = topMenu(QStringLiteral("&Help"));
     act(h, QStringLiteral("Run a macro by name…"), {}, [this] { m_quick->open(); });
     auto about = [this] {
         QMessageBox::about(this, QStringLiteral("Keyrondo"), QStringLiteral("<b>Keyrondo %1</b><br>Macros for games, automation for everything else.<br><br>%2 actions, %3 triggers, %4 conditions.<br><br>Many online games forbid macros. Check the rules of a game before using one in it.<br><br>Free software under the GPL-3.0: <a href=\"https://github.com/Emmanuel-grams/keyrondo\">github.com/Emmanuel-grams/keyrondo</a>").arg(QStringLiteral(EG_VERSION)).arg(actionDefs().all().size() - 1).arg(triggerDefs().all().size()).arg(conditionDefs().all().size()));
@@ -495,6 +631,10 @@ void MainWindow::buildMenus() {
     act(h, QStringLiteral("Credits…"), {}, [this] { CreditsDialog(this).exec(); });
     act(h, QStringLiteral("About Keyrondo"), {}, about);
     connect(m_version, &QToolButton::clicked, this, [this] { checkUpdates(); });
+    m_menuBtn->setMenu(m_mainMenu);
+    m_menuBarAct->setChecked(uiSettings(m_lib).value(QStringLiteral("menuBar"), false).toBool());
+    showMenuBar(m_menuBarAct->isChecked());
+    qApp->installEventFilter(this);
 }
 
 void MainWindow::showSpeed(bool start) {
@@ -694,8 +834,16 @@ void MainWindow::buildTray() {
 
 void MainWindow::setPage(int i) {
     if (i < 0) return;
-    const QString side = Custom::pageSide(Custom::allPages().value(i));
-    if (!side.isEmpty() && (side == QLatin1String("auto")) != m_auto) {
+    const QString key = Custom::allPages().value(i), side = Custom::pageSide(key);
+    if (side == QLatin1String("assist")) {
+        if (!m_assist) {
+            m_lastAssist = i;
+            setAssistSide();
+        }
+    } else if (m_assist && !Custom::onSide(key, QStringLiteral("assist"))) {
+        m_last[side == QLatin1String("auto")] = i;
+        setSide(side == QLatin1String("auto"));
+    } else if (!m_assist && !side.isEmpty() && (side == QLatin1String("auto")) != m_auto) {
         m_last[side == QLatin1String("auto")] = i;
         setSide(!m_auto);
         if (m_auto != (side == QLatin1String("auto"))) return;  // only one side is wanted
@@ -734,6 +882,33 @@ void MainWindow::applyCustom() {
     state();
 }
 
+void MainWindow::showEvent(QShowEvent *e) {
+    QMainWindow::showEvent(e);
+    if (!m_intro) return;
+    m_intro = false;
+    intro();
+}
+
+// The top row, then the panels of the page in front, then the line at the bottom come up one after the other, as the
+// page's pictures: the window is all there at once, and a key or a click ends it.
+void MainWindow::intro() {
+    QList<QWidget *> parts;
+    if (auto *top = findChild<QWidget *>(QStringLiteral("topRow"))) parts << top;
+    std::function<void(QWidget *)> add = [&](QWidget *x) {  // what a splitter holds, from left to right and top to bottom
+        if (auto *s = qobject_cast<QSplitter *>(x)) {
+            for (int i = 0; i < s->count(); ++i)
+                if (s->widget(i)->isVisible()) add(s->widget(i));
+        } else if (const auto kids = x->findChildren<QSplitter *>(Qt::FindDirectChildrenOnly); kids.size() == 1 && x->layout() && x->layout()->count() == 1) {
+            add(kids.first());
+        } else {
+            parts << x;
+        }
+    };
+    if (QWidget *page = m_pages->currentWidget()) add(page);
+    if (statusBar()->isVisible()) parts << statusBar();
+    Motion::cascade(this, parts);
+}
+
 void MainWindow::bringUp() {
     isMinimized() ? showNormal() : show();
     raise();
@@ -742,8 +917,15 @@ void MainWindow::bringUp() {
 }
 
 void MainWindow::state() {
+    if (m_assistState) {
+        Assistant *as = m_e->assistant();
+        m_assistState->setVisible(as->on());
+        m_assistState->setIcon(Theme::icon(QStringLiteral("shield"), 14, as->active() ? Theme::ACCENT : Theme::TEXT_DIM));
+        m_assistState->setText(as->active() ? QStringLiteral("Assistance: %1").arg(as->profileName()) : QStringLiteral("Assistance on, resting"));
+        m_assistState->setToolTip(as->state());
+    }
     const bool off = m_e->suspended();
-    m_stateBtn->setIcon(Theme::icon(off ? QStringLiteral("pause") : QStringLiteral("check"), 14, off ? Theme::ERROR_ : Theme::tone(0x5f, 0xc4, 0x8a)));
+    m_stateBtn->setIcon(Theme::icon(off ? QStringLiteral("pause") : QStringLiteral("check"), 14, off ? Theme::ERROR_ : Theme::GOOD));
     m_stateBtn->setText(off ? QStringLiteral("Hotkeys off") : QStringLiteral("Hotkeys on"));
     if (m_e->blocked()) {
         m_stateBtn->setIcon(Theme::icon(QStringLiteral("game"), 14, Theme::ACCENT));
@@ -851,6 +1033,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     s.setValue(QStringLiteral("geometry"), saveGeometry());
     s.setValue(QStringLiteral("page"), Custom::allPages().value(pageAt(m_tabs->currentIndex())));
     s.setValue(QStringLiteral("auto"), m_auto);
+    s.setValue(QStringLiteral("assist"), m_assist);
     m_macros->saveUi(s);
     m_flows->saveUi(s);
     if (!m_quitting && !m_updating && m_tray && m_lib->setting(QStringLiteral("closeToTray"), true).toBool()) {

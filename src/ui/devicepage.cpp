@@ -24,7 +24,7 @@ static QString msText(double ms) { return ms < 10 ? QStringLiteral("%1 ms").arg(
 
 static QLabel *heading(const QString &t) {
     auto *l = new QLabel(t);
-    l->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600;"));
+    Theme::type(l, Theme::Type::Strong);
     return l;
 }
 
@@ -943,7 +943,7 @@ void DevicesPage::show(int tab) { m_tabs->setCurrentIndex(tab); }
 void DevicesPage::watch() {
     const bool front = isVisible() && window()->isActiveWindow() && !m_c->engine->blocked();
     const bool list = front && m_tabs->currentIndex() == 0;
-    m_c->engine->hook().setWatch(list || m_keys->running(), m_keys->running() && front);
+    m_c->engine->setWatch(this, list || m_keys->running(), m_keys->running() && front);
     if (list != m_padsOn) {
         m_padsOn = list;
         list ? m_c->engine->pads().acquire(false) : m_c->engine->pads().release(false);

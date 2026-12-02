@@ -148,7 +148,9 @@ int main(int argc, char **argv) {
     });
     if (copied == Takeover::Done) engine.log(QStringLiteral("info"), QStringLiteral("Your macros and settings from EG Macros were taken over (%1)").arg(QDir::toNativeSeparators(Takeover::oldData())), nullptr);
     if (copied == Takeover::Done) w.statusBar()->showMessage(QStringLiteral("Your macros and settings from EG Macros are here"), 20000);
-    w.command(args);
+    w.setIntro(true);   // no other copy was running: this is a fresh start
+    w.command(args);    // shows the window, unless it starts in the notification area
+    w.setIntro(false);  // opened from there later, it was running all along
     w.macros()->list()->setFocus();
     const int rc = app.exec();
     lib.save();

@@ -121,6 +121,35 @@ public:
         m_was = now;
         return other;
     }
+    // A few pixels of the last picture, copied by themselves: for looking at a crosshair many times a second.
+    QImage box(const QRect &r) {
+        const QRect in = r.translated(-m_area.topLeft()) & QRect(QPoint(0, 0), m_area.size());
+        ComHeld<ID3D11Texture2D> t;
+        if (in.isEmpty() || m_turned || !m_res || FAILED(m_res.as(t))) return {};
+        D3D11_TEXTURE2D_DESC d{};
+        t->GetDesc(&d);
+        if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return {};
+        if (!m_box || m_boxSize != in.size()) {
+            m_box.reset();
+            d.Width = UINT(in.width());
+            d.Height = UINT(in.height());
+            d.MipLevels = 1;
+            d.ArraySize = 1;
+            d.Usage = D3D11_USAGE_STAGING;
+            d.BindFlags = 0;
+            d.MiscFlags = 0;
+            d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(m_dev->CreateTexture2D(&d, nullptr, &m_box.p))) return {};
+            m_boxSize = in.size();
+        }
+        const D3D11_BOX b{UINT(in.x()), UINT(in.y()), 0, UINT(in.x() + in.width()), UINT(in.y() + in.height()), 1};
+        m_ctx->CopySubresourceRegion(m_box.p, 0, 0, 0, 0, t.p, 0, &b);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(m_ctx->Map(m_box.p, 0, D3D11_MAP_READ, 0, &m))) return {};
+        const QImage img = QImage(static_cast<const uchar *>(m.pData), in.width(), in.height(), int(m.RowPitch), QImage::Format_RGB32).copy();
+        m_ctx->Unmap(m_box.p, 0);
+        return img;
+    }
     // what the monitor showed last; desktop coordinates
     QImage image(const QRect &r) {
         if (m_turned || !m_dup) return {};
@@ -158,7 +187,8 @@ private:
     ComHeld<ID3D11Device> m_dev;
     ComHeld<ID3D11DeviceContext> m_ctx;
     ComHeld<IDXGIOutputDuplication> m_dup;
-    ComHeld<ID3D11Texture2D> m_copy, m_rows;
+    ComHeld<ID3D11Texture2D> m_copy, m_rows, m_box;
+    QSize m_boxSize;
     static constexpr UINT Rows = 48;
     QByteArray m_was;
     ComHeld<IDXGIResource> m_res;

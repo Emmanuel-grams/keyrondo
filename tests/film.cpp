@@ -367,6 +367,7 @@ static int music(const QString &file, double seconds) {
 }
 
 int main(int argc, char **argv) {
+    qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     qputenv("EG_NO_XINPUT", "1");
     qputenv("QT_SCALE_FACTOR", "1.2222");
     QApplication app(argc, argv);

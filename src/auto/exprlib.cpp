@@ -427,7 +427,7 @@ const QHash<QString, Fn> &functions() {
              if (a[0].typeId() == qMetaTypeId<Table>()) return a[0].value<Table>().rows.isEmpty();
              return S(a, 0).trimmed().isEmpty();
          }}},
-        {"default", {2, 2, "default(value, otherwise): when it's empty", [](const QVariantList &a) -> QVariant { return S(a, 0).trimmed().isEmpty() && a[0].typeId() != QMetaType::QVariantList ? a[1] : a[0]; }}},
+        {"default", {2, 2, "default(value, otherwise): when it's empty, or a variable that isn't set yet", [](const QVariantList &a) -> QVariant { return S(a, 0).trimmed().isEmpty() && a[0].typeId() != QMetaType::QVariantList ? a[1] : a[0]; }}},
     };
     return f;
 }

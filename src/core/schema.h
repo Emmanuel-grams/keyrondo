@@ -49,12 +49,14 @@ struct Param {
     QString showIf;  // "id=a|b" or "id!=a"
     double min = -1e9, max = 1e9;
     bool time = false;  // in a macro that is timed in frames: frames, not ms
+    QString pick;       // keys chosen on a picture as well: "keys", "pairs", "groups", "combos", "key", "padkeys", "padpairs", "padkey"
 
     Param &sfx(const char *s) { suffix = QString::fromUtf8(s); return *this; }
     Param &hint(const char *s) { tip = QString::fromUtf8(s); return *this; }
     Param &when(const char *s) { showIf = QString::fromUtf8(s); return *this; }
     Param &range(double a, double b) { min = a; max = b; return *this; }
     Param &timed() { suffix = QStringLiteral("ms"); time = true; return *this; }
+    Param &picks(const char *s) { pick = QLatin1String(s); return *this; }
 };
 
 using Params = QVector<Param>;

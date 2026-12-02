@@ -819,6 +819,205 @@ $f.Controls.Add($l)
         for (const QFileInfo &f : QDir(d).entryInfoList({QStringLiteral("*.xlsx"), QStringLiteral("*.csv"), QStringLiteral("*.png")}, QDir::Files)) QFile::copy(f.absoluteFilePath(), keep + QLatin1Char('/') + r.id + QLatin1Char('-') + f.fileName());
     }
 
+    // ==================================================================================== the library of flows
+    // What runs on the sample files is run, and what changes a text is given one. Nothing is opened or typed.
+    void library_data() {
+        QTest::addColumn<QString>("id");
+        for (const Recipe &r : ::library()) {
+            if (r.side != QLatin1String("auto")) continue;
+            static const QStringList no{QStringLiteral("CSV becomes a"), QStringLiteral("A mail to each")};
+            bool skip = false;
+            for (const QString &n : no) skip |= r.name.startsWith(n) && r.needs.contains(QStringLiteral("Outlook"));
+            static const QSet<QString> look{"How full are the drives?", "How long is the PC on?", "What uses the most memory", "What uses the processor", "What starts with Windows", "Installed programs", "About this PC", "My addresses on the network", "What happened lately?", "Services that should run and don't", "Printers and what waits",
+                                            "Who uses this port?", "Open ports", "Wireless: how strong?", "Tasks Windows runs by itself", "Devices with problems", "Time in other cities", "Lines of code", "TODOs in the code", "Is the internet there?", "Report of this PC into a file"};
+            if (!skip && (r.samples || r.cat == QLatin1String("Text") || look.contains(r.name))) QTest::newRow(qPrintable(r.id)) << r.id;
+        }
+    }
+    void library() {
+        QFETCH(QString, id);
+        const Recipe &r = *readyById(id);
+        if (!missing(r).isEmpty()) QSKIP(qPrintable(missing(r).join(QStringLiteral(", "))));
+        const QString d = QDir::toNativeSeparators(dir.filePath(QStringLiteral("lib-") + r.id));
+        QVERIFY(Samples::make(d) > 0);
+        const QString folder = QStringLiteral("{documents()}\\Keyrondo samples");
+        QJsonObject with = readyDefaults(r);
+        for (auto i = with.begin(); i != with.end(); ++i) {
+            QString v = i.value().toString();
+            if (!i.value().isString()) continue;
+            v.replace(folder, d);
+            v.replace(QStringLiteral("file:///{replace(documents(), '\\', '/')}/Keyrondo samples"), QStringLiteral("file:///") + QDir::fromNativeSeparators(d));
+            if (v.startsWith(QLatin1String("{documents()}"))) v = d + v.mid(13);
+            i.value() = v;
+        }
+        QString sample = QString::fromUtf8("Crème brûlée & co: 12,5 + 3 items.\nSecond line; mail iris@example.com or https://example.com/a?b=1\n\nSecond line");
+        if (r.name.startsWith(QLatin1String("JSON"))) sample = QStringLiteral("{\"a\":[1,2],\"b\":\"x\"}");
+        if (r.name.startsWith(QLatin1String("A table as")) || r.name.contains(QLatin1String("table out of"))) sample = QStringLiteral("A\tB\n1\t2\n3\t4");
+        if (r.name == QLatin1String("Back from Base64")) sample = QStringLiteral("aGVsbG8=");
+        if (r.name.startsWith(QLatin1String("Work it out")) || r.name.contains(QLatin1String("the result behind"))) sample = QStringLiteral("12*3+4");
+        if (r.name == QLatin1String("Back from an address")) sample = QStringLiteral("a%20b%26c");
+        if (r.name == QLatin1String("Only the text of HTML")) sample = QStringLiteral("<p>a <b>b</b></p>");
+        if (r.name.endsWith(QLatin1String("Case")) || r.name.contains(QLatin1String("_")) || r.name.startsWith(QLatin1String("kebab"))) sample = QStringLiteral("my new Name");
+        if (r.name == QLatin1String("Numbers added up")) sample = QStringLiteral("3 apples, 4.5 pears, -1");
+        if (r.name == QLatin1String("Lines without numbers")) sample = QStringLiteral("1. a\n2) b\n3 c");
+        if (r.name == QLatin1String("Morse code")) sample = QStringLiteral("sos a");
+        if (r.name == QLatin1String("sWAP cASE")) sample = QStringLiteral("hELLO");
+        if (r.name == QLatin1String("Sentence case")) sample = QStringLiteral("HELLO YOU. NEW ONE");
+        const QString typed = d + QStringLiteral("\\typed.txt");
+        Macro m = readyMacro(r, with);
+        for (Action &a : m.actions) {
+            if (a.type == QLatin1String("run.open") || a.type == QLatin1String("sys.speak") || a.type == QLatin1String("sys.volume") || a.type == QLatin1String("sys.power") || a.type == QLatin1String("sys.media") || a.type.startsWith(QLatin1String("key.")) || a.type.startsWith(QLatin1String("win."))) a.on = false;
+            if (a.type == QLatin1String("clip.copy")) a = Act("var.set", {{"var", a.p.value("var")}, {"value", QStringLiteral("read('%1')").arg(d + QStringLiteral("\\selection.txt"))}});
+            else if (a.type == QLatin1String("clip.set") || a.type == QLatin1String("text.type")) a = Act("file.write", {{"path", typed}, {"text", a.p.value("text")}, {"how", "replace"}});
+            else if (a.type == QLatin1String("br.open")) a.p["hidden"] = true;
+        }
+        QFile sel(d + QStringLiteral("\\selection.txt"));
+        QVERIFY(sel.open(QIODevice::WriteOnly));
+        sel.write(sample.toUtf8());
+        sel.close();
+        Desk desk(eng);
+        desk.say[QStringLiteral("message")] = QStringLiteral("yes");
+        desk.say[QStringLiteral("table")] = true;
+        for (const char *k : {"text", "input", "ask"}) desk.say[QLatin1String(k)] = QStringLiteral("Iris");
+        desk.say[QStringLiteral("form")] = QVariantMap{{"Customer", "Harbour Books"}, {"Item", "Shelf"}, {"Amount", 4}, {"Price", 89}, {"Subject", "Weekly meeting"}, {"Present", "Dana, Ravi"}, {"Points", "Last time\nBudget"}};
+        m.id = newId();
+        m.name = r.name;
+        lib->macros.append(m);
+        eng->rebuild();
+        QSignalSpy spy(eng, &Engine::runEnded);
+        QStringList shown;
+        connect(eng, &Engine::showRequested, this, [&](const QJsonObject &o) { shown << o.value("text").toString(); }, Qt::QueuedConnection);
+        eng->startMacro(m.id, {});
+        for (int i = 0; i < 12000 && spy.isEmpty(); ++i) QTest::qWait(10);
+        if (spy.isEmpty()) {
+            eng->stopAll();
+            QTest::qWait(500);
+            QFAIL("TIMEOUT");
+        }
+        QString all;
+        for (const LogLine &l : eng->logLines()) all += l.level + QStringLiteral(": ") + l.text + QLatin1Char('\n');
+        QVERIFY2(spy[0][2].toString().isEmpty(), qPrintable(spy[0][2].toString() + QLatin1Char('\n') + all));
+        QVERIFY2(!all.contains(QLatin1String("error: ")), qPrintable(all));
+        for (const Action &a : std::as_const(m.actions))  // a loop that skips what fails hides it
+            if (a.type == QLatin1String("flow.foreach") && a.p.value("fail").toString() == QLatin1String("skip") && all.contains(QLatin1String("warning: "))) QWARN(qPrintable(all));
+        const QString got = QString::fromUtf8(read(typed));
+        if (r.cat == QLatin1String("Text") && QFile::exists(typed)) {
+            static const QHash<QString, QString> want{
+                {"snake_case", "my_new_name"}, {"kebab-case", "my-new-name"}, {"CONSTANT_CASE", "MY_NEW_NAME"}, {"camelCase", "myNewName"}, {"PascalCase", "MyNewName"}, {"Back from Base64", "hello"}, {"Back from an address", "a b&c"}, {"Work it out", "40"}, {"… and the result behind it", "12*3+4 = 40"},
+                {"Only the text of HTML", "a b"}, {"Numbers added up", "6.5"}, {"Morse code", "... --- ... / .-"}, {"sWAP cASE", "Hello"}, {"JSON in one line", "{\"a\":[1,2],\"b\":\"x\"}"}, {"Lines without numbers", "a\nb\nc"}, {"Sentence case", "Hello you. New one"}};
+            if (want.contains(r.name)) QCOMPARE(QString(got).replace(QLatin1String("\r\n"), QLatin1String("\n")), want.value(r.name));
+            QVERIFY2(!got.trimmed().isEmpty(), "nothing came out");
+        }
+        if (qEnvironmentVariableIsSet("EG_TELL")) {
+            QTest::qWait(20);
+            QStringList asked;
+            for (const QJsonObject &o : std::as_const(desk.asked)) asked << o.value("title").toString() + QLatin1Char(' ') + o.value("text").toString().left(200);
+            qInfo("%s: [%s] shown [%s] asked [%s] log [%s]", qPrintable(r.name), qPrintable(got.left(120).simplified()), qPrintable(shown.join(QLatin1Char('|')).simplified()), qPrintable(asked.join(QLatin1Char('|')).simplified()), qPrintable(all.simplified()));
+        }
+    }
+    // Those that work on what's open, with an Excel, Word and PowerPoint of our own, on a desktop nobody sees.
+    void office_data() {
+        QTest::addColumn<QString>("id");
+        for (const Recipe &r : ::library())
+            if (r.games.contains(QStringLiteral("open workbook")) || r.games.contains(QStringLiteral("open document")) || r.games.contains(QStringLiteral("open presentation"))) QTest::newRow(qPrintable(r.id)) << r.id;
+    }
+    void office() {
+        if (!qEnvironmentVariableIsSet("EG_OFFICE")) QSKIP("EG_OFFICE isn't set");
+        QFETCH(QString, id);
+        const Recipe &r = *readyById(id);
+        if (!missing(r).isEmpty()) QSKIP(qPrintable(missing(r).join(QStringLiteral(", "))));
+        const int kind = r.games.contains(QStringLiteral("open workbook")) ? 0 : r.games.contains(QStringLiteral("open document")) ? 1 : 2;
+        const QString d = QDir::toNativeSeparators(dir.filePath(QStringLiteral("off-") + r.id));
+        QVERIFY(Samples::make(d) > 0);
+        write("words.csv", "From,To\r\nthe,THE\r\n");
+        // an instance of our own, with something in it; never one that's there already
+        static const char *progs[] = {"Excel.Application", "Word.Application", "PowerPoint.Application"};
+        static const char *exes[] = {"EXCEL", "WINWORD", "POWERPNT"};
+        const QString begin = kind == 0 ? QStringLiteral(
+R"(if (Get-Process EXCEL -ErrorAction SilentlyContinue) { Write-Output 'BUSY'; exit 0 }
+$x = New-Object -ComObject Excel.Application; $mine = (Get-Process EXCEL | Select-Object -First 1).Id; $x.Visible = $true; $x.IgnoreRemoteRequests = $true; $x.DisplayAlerts = $false
+$b = $x.Workbooks.Add(); $s = $b.Worksheets.Item(1); $s.Name = 'Data'
+$rows = @(@('Name','City','Amount','Text'), @('Iris Cole','Bristol',120.5,' a  b@x.org '), @('Tom Vega','York',-30,'12'), @('Tom Vega','York',-30,'12'), @('Aya Sato','Leeds',0,'Crème (old)'), @('','',$null,$null), @('Ben Osei','Bath',310,'one;two;three'), @('Nora Lind','York',77.25,'2026-03-01'))
+for ($i = 0; $i -lt $rows.Count; $i++) { for ($k = 0; $k -lt 4; $k++) { if ($rows[$i][$k] -ne $null) { $s.Cells.Item($i + 1, $k + 1).Value2 = $rows[$i][$k] } } }
+$s.Range('E1').Value2 = 'Twice'; foreach ($i in 2..8) { $s.Range("E$i").Formula = "=C$i*2" }; $s.Range('F2').Formula = '=1/0'; [void]$s.Range('A2').AddComment('note'); [void]$s.Hyperlinks.Add($s.Range('D4'), 'https://example.com/')
+$t = $b.Worksheets.Add([Type]::Missing, $s); $t.Name = 'Second'; $t.Range('A1').Value2 = 'Title'; $t.Range('A2').Value2 = 5; $t.Range('C1:D1').Merge(); $u = $b.Worksheets.Add([Type]::Missing, $t); $u.Name = 'Empty'
+$c = $s.ChartObjects().Add(300, 10, 200, 150); $c.Chart.SetSourceData($s.Range('A1:C4'))
+[void]$s.Activate(); $b.SaveAs('%1\Book.xlsx', 51); [void]$s.Range('A1:E8').Select()
+while (-not (Test-Path '%1\stop')) { Start-Sleep -Milliseconds 200 }
+try { foreach ($w in @($x.Workbooks)) { $w.Close($false) } } catch {}; $x.Quit()
+Start-Sleep 2; Stop-Process -Id $mine -Force -ErrorAction SilentlyContinue)") : kind == 1 ? QStringLiteral(
+R"(if (Get-Process WINWORD -ErrorAction SilentlyContinue) { Write-Output 'BUSY'; exit 0 }
+$x = New-Object -ComObject Word.Application; $mine = (Get-Process WINWORD | Select-Object -First 1).Id; $x.Visible = $true; $x.DisplayAlerts = 0
+$b = $x.Documents.Add(); $b.Content.Text = "Heading one`rThe  first text is about the weather and goes on and on and on until nobody knows any more what the sentence was about in the first place, or why.`r`r5 km and 3 kg.`rHeading two`rAnother text with a link.`r"
+$b.Paragraphs.Item(1).Style = -2; $b.Paragraphs.Item(5).Style = -2
+[void]$b.Tables.Add($b.Range($b.Content.End - 1), 2, 2); [void]$b.Comments.Add($b.Paragraphs.Item(2).Range, 'why?'); [void]$b.Hyperlinks.Add($b.Paragraphs.Item(6).Range, 'https://example.com/')
+$b.TrackRevisions = $true; $b.Paragraphs.Item(4).Range.InsertAfter('More.'); $b.TrackRevisions = $false
+$b.SaveAs([ref]'%1\Doc.docx', [ref]16)
+while (-not (Test-Path '%1\stop')) { Start-Sleep -Milliseconds 200 }
+try { foreach ($w in @($x.Documents)) { if ($w.Path -like '%1*' -or -not $w.Path) { $w.Close([ref]0) } } } catch {}
+if ($x.Documents.Count -eq 0) { $x.Quit([ref]0); Start-Sleep 2; Stop-Process -Id $mine -Force -ErrorAction SilentlyContinue })") : QStringLiteral(
+R"(if (Get-Process POWERPNT -ErrorAction SilentlyContinue) { Write-Output 'BUSY'; exit 0 }
+$x = New-Object -ComObject PowerPoint.Application; $mine = (Get-Process POWERPNT | Select-Object -First 1).Id; $x.Visible = -1
+$b = $x.Presentations.Add(); foreach ($i in 1..3) { $s = $b.Slides.Add($i, 2); $s.Shapes.Title.TextFrame.TextRange.Text = "Slide $i"; $s.Shapes.Item(2).TextFrame.TextRange.Text = 'some small text'; $s.Shapes.Item(2).TextFrame.TextRange.Font.Size = 9; $s.NotesPage.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text = "note $i"; [void]$s.TimeLine.MainSequence.AddEffect($s.Shapes.Item(2), 10) }
+$b.Slides.Item(2).SlideShowTransition.Hidden = -1
+$b.SaveAs('%1\Show.pptx')
+while (-not (Test-Path '%1\stop')) { Start-Sleep -Milliseconds 200 }
+try { $b.Saved = -1; $b.Close() } catch {}; if ($x.Presentations.Count -eq 0) { $x.Quit(); Start-Sleep 2; Stop-Process -Id $mine -Force -ErrorAction SilentlyContinue })");
+        QFile ps(d + QStringLiteral("\\begin.ps1"));
+        QVERIFY(ps.open(QIODevice::WriteOnly));
+        ps.write("\xEF\xBB\xBF" + begin.arg(d).toUtf8());
+        ps.close();
+        QProcess host;
+        host.start(QStringLiteral("powershell.exe"), {QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-File"), ps.fileName()});
+        const QString made = d + QString::fromLatin1(kind == 0 ? "\\Book.xlsx" : kind == 1 ? "\\Doc.docx" : "\\Show.pptx");
+        QByteArray said;
+        for (int i = 0; i < 900 && !QFile::exists(made) && host.state() != QProcess::NotRunning; ++i) QTest::qWait(50);
+        said += host.readAll();
+        if (said.contains("BUSY")) QSKIP(exes[kind]);
+        QVERIFY2(QFile::exists(made), said + host.readAllStandardError());
+        QTest::qWait(400);
+        Q_UNUSED(progs)
+        QJsonObject with;
+        for (const Param &p : r.params)
+            if (p.type == PT::File) with[p.id] = at("words.csv");
+        Macro m = readyMacro(r, with);
+        m.id = newId();
+        m.name = r.name;
+        for (Action &a : m.actions)
+            if (a.type == QLatin1String("sc.run")) a.p["src"] = a.p["src"].toString().replace(QLatin1String("(Get-Clipboard -Raw)"), QLatin1String("\"Title`nPoint one`nPoint two\""));
+        lib->macros.append(m);
+        eng->rebuild();
+        QSignalSpy spy(eng, &Engine::runEnded);
+        QString shown;
+        connect(eng, &Engine::showRequested, this, [&](const QJsonObject &o) {
+            if (o.value("kind").toString() == QLatin1String("osd")) shown = o.value("text").toString();
+        }, Qt::QueuedConnection);
+        eng->startMacro(m.id, {});
+        for (int i = 0; i < 4000 && spy.isEmpty(); ++i) QTest::qWait(10);
+        const bool timeout = spy.isEmpty();
+        if (timeout) {
+            eng->stopAll();
+            QTest::qWait(500);
+        }
+        QString all;
+        for (const LogLine &l : eng->logLines()) all += l.level + QStringLiteral(": ") + l.text + QLatin1Char('\n');
+        QFile stop(d + QStringLiteral("\\stop"));
+        QVERIFY(stop.open(QIODevice::WriteOnly));
+        stop.close();
+        host.waitForFinished(30000);
+        for (int i = 0; i < 100; ++i) {  // until it's really gone
+            QProcess t;
+            t.start(QStringLiteral("tasklist"), {QStringLiteral("/FI"), QStringLiteral("IMAGENAME eq %1.EXE").arg(QLatin1String(exes[kind])), QStringLiteral("/NH")});
+            t.waitForFinished();
+            if (!t.readAll().contains(exes[kind])) break;
+            QTest::qWait(100);
+        }
+        QVERIFY2(!timeout, qPrintable(all));
+        QVERIFY2(spy[0][2].toString().isEmpty(), qPrintable(spy[0][2].toString() + QLatin1Char('\n') + all));
+        QVERIFY2(!all.contains(QLatin1String("error: ")), qPrintable(all));
+        QTest::qWait(30);
+        qInfo("%s: %s", qPrintable(r.name), qPrintable(shown));
+    }
+
     // what every action needs: a name, a category, a summary, and that it can be set up and written down
     void everyDef() {
         QSet<QString> ids;
@@ -855,6 +1054,7 @@ long __stdcall AutoTests::CoThing::CoInitializeEx(void *, unsigned long) { retur
 void __stdcall AutoTests::CoThing::CoUninitialize() { ::CoUninitialize(); }
 
 int main(int argc, char **argv) {
+    qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     AutoTests t;
