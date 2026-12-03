@@ -290,7 +290,7 @@ public:
             p->drawRoundedRect(row, 4, 4);
         } else if (hover) {
             p->setPen(Qt::NoPen);
-            p->setBrush(Theme::PANEL);
+            p->setBrush(Theme::hover());
             p->drawRoundedRect(row, 4, 4);
         }
         if (run) p->fillRect(QRect(row.left(), row.top(), 3, row.height()), Theme::PLAYHEAD);
@@ -323,7 +323,7 @@ public:
             p->setFont(s);
             const QString t = i.data().toString();
             const int w = QFontMetrics(s).horizontalAdvance(t) + 16;
-            p->fillRect(QRect(x, r.top() + 4, w, r.height() - 8), sel ? Theme::SELECTED : Theme::BG);
+            p->fillRect(QRect(x, r.top() + 4, w, r.height() - 8), sel ? Theme::SELECTED : Theme::FIELD);
             p->setPen(Theme::ACCENT);
             p->drawText(QRect(x, r.top(), w, r.height()), Qt::AlignCenter, t);
             p->restore();

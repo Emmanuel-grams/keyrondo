@@ -16,6 +16,7 @@ class QAbstractButton;
 class QStackedWidget;
 class QTabBar;
 class QTabWidget;
+class QTimer;
 
 namespace Motion {
 // milliseconds
@@ -133,6 +134,13 @@ void switchTo(QStackedWidget *stack, int index, Way w);
 void tabs(QTabWidget *t);
 // parts of a page come up one after the other
 void cascade(QWidget *page, const QList<QWidget *> &parts);
+// the start of the app, after Lyrelight's title (opening.cpp): its icon comes together out of its parts and its name
+// appears, then the window opens from a beam of light; about two seconds, and a key or a click ends it
+void welcome(QWidget *window, const QString &name);
+// For what follows something live (a clock, the pointer, a controller): the timer ticks once for each picture the screen
+// shows, precisely, as animations do. Anything slower moves in visible jumps. Called before each start(), as the window
+// may be on another screen by then.
+void everyFrame(QTimer &t, const QWidget *w = nullptr);
 // a menu or a pop-up: it fades in, and drops into its place
 void popIn(QWidget *popup, int drop = 6);
 // for every button, field, menu and list of the app: fades when pointed at or pressed, menus that drop in, the wheel glides

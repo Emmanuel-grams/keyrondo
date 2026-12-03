@@ -70,6 +70,7 @@ private:
     void listMenu(const QPoint &g);
     void updateHeader();
     void poll();
+    void follow();  // starts poll() for a run
     void onRecorded(const Actions &a);
     void recordButton(bool on);
     Library *lib() const { return m_c->lib; }
@@ -85,6 +86,7 @@ private:
     Document *m_doc;
     QSplitter *m_top, *m_main;
     QTreeWidget *m_tree;
+    QLabel *m_count = nullptr;   // how many there are, beside the heading
     QLineEdit *m_search, *m_name;
     QToolButton *m_star, *m_enabled;
     QLabel *m_info;
@@ -102,7 +104,7 @@ private:
     QTimer m_poll, m_treeTimer;
     quint64 m_run = 0;
     quint32 m_lastUid = 0;
-    qint64 m_uidSince = 0;
+    qint64 m_uidSince = 0, m_textAt = 0;
     quintptr m_lastWindow = 0;
     bool m_recordNew = false;
     class QHBoxLayout *m_quick;

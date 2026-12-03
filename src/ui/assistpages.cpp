@@ -395,6 +395,7 @@ AssistOverview::AssistOverview(AssistModel *m, QWidget *parent) : QWidget(parent
     m_bars = new ChangeBars;
     left->addWidget(m_bars);
     m_log = new QListWidget;
+    m_log->setProperty("well", true);
     m_log->setAccessibleName(QStringLiteral("What Assistance changed"));
     m_log->setUniformItemSizes(true);
     m_log->setMinimumHeight(160);
@@ -413,10 +414,11 @@ AssistOverview::AssistOverview(AssistModel *m, QWidget *parent) : QWidget(parent
     });
 
     // ---- right: to look at, profiles, quick, where it works
-    auto *rightW = new QWidget;
+    auto *rightW = new QFrame;  // a panel beside the live part: what to look at, profiles, quick, where it works
+    rightW->setProperty("panel", true);
     rightW->setFixedWidth(360);
     auto *right = new QVBoxLayout(rightW);
-    right->setContentsMargins(0, 0, 0, 0);
+    right->setContentsMargins(16, 12, 16, 14);
     right->setSpacing(8);
     right->addWidget(heading(QStringLiteral("To look at")));
     m_lookText = new QLabel;
@@ -777,6 +779,7 @@ AssistFeatures::AssistFeatures(AssistModel *m, const QString &cat, QWidget *pare
     m_tree->setFixedWidth(300);
     m_tree->setAccessibleName(cat == QLatin1String("keys") ? QStringLiteral("Keyboard features") : cat == QLatin1String("mouse") ? QStringLiteral("Mouse features") : QStringLiteral("Controller features"));
     m_tree->setStyleSheet(QStringLiteral("QTreeWidget::item { padding: 3px 4px; }"));  // the ticks come from the theme, as every other one
+    m_tree->setFixedWidth(300 - 12);
     bool firstGroup = true;
     for (const Group &g : groups(cat)) {
         auto *head = new QTreeWidgetItem(m_tree, {QString::fromLatin1(g.name)});
@@ -804,7 +807,13 @@ AssistFeatures::AssistFeatures(AssistModel *m, const QString &cat, QWidget *pare
             m_items.insert(id, it);
         }
     }
-    body->addWidget(m_tree);
+    auto *listCard = new QFrame;  // the list on its own surface, beside what it chooses
+    listCard->setProperty("panel", true);
+    listCard->setFixedWidth(300);
+    auto *lc = new QVBoxLayout(listCard);
+    lc->setContentsMargins(6, 4, 6, 6);
+    lc->addWidget(m_tree);
+    body->addWidget(listCard);
 
     // the one chosen
     m_right = new QStackedWidget;

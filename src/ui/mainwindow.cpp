@@ -198,6 +198,20 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     tl->addSpacing(4);
     tl->addWidget(m_tabs, 1, Qt::AlignBottom);
     m_tabLine = new Motion::TabLine(m_tabs);
+    // Settings, where it can always be seen: not only in the ☰ menu
+    auto *settings = new QToolButton;
+    settings->setObjectName(QStringLiteral("settingsButton"));
+    settings->setIcon(Theme::icon(QStringLiteral("settings"), 16));
+    settings->setText(QStringLiteral(" Settings"));  // a little room after the gear
+    settings->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    settings->setAutoRaise(true);
+    settings->setToolTip(QStringLiteral("Settings (Ctrl+,)"));
+    settings->setAccessibleName(QStringLiteral("Settings"));
+    settings->setFocusPolicy(Qt::TabFocus);
+    settings->setCursor(Qt::PointingHandCursor);
+    settings->setFixedHeight(31);  // as high as the tabs, so that its words stand on their line
+    connect(settings, &QToolButton::clicked, this, [this] { SettingsDialog(&m_ctx, this).exec(); });
+    tl->addWidget(settings, 0, Qt::AlignBottom);
     cl->addWidget(top);
     const QSize room = screen()->availableGeometry().size();
     if (room.width() < 1300 || room.height() < 640) {  // everything bigger, or a small screen: what doesn't fit can be scrolled to
@@ -526,6 +540,10 @@ void MainWindow::buildMenus() {
     act(f, QStringLiteral("Write documentation…"), {}, onMacros([this] { cur()->exportDocument(); }));
     f->addSeparator();
     act(f, QStringLiteral("Settings…"), seq("Ctrl+,"), [this] { SettingsDialog(&m_ctx, this).exec(); });
+    QAction *withWindows = act(f, QStringLiteral("Start with Windows"), {}, [] { Win::setStartWithWindows(!Win::startWithWindows()); }, true);
+    withWindows->setToolTip(QStringLiteral("Keyrondo starts when you sign in to Windows, in the notification area, so its hotkeys always work"));
+    connect(f, &QMenu::aboutToShow, withWindows, [withWindows] { withWindows->setChecked(Win::startWithWindows()); });  // as Windows has it now
+    connect(m_mainMenu, &QMenu::aboutToShow, withWindows, [withWindows] { withWindows->setChecked(Win::startWithWindows()); });
     act(f, QStringLiteral("Customise…"), seq("Ctrl+K"), [this] { showCustom(); });
     act(f, QStringLiteral("Accessibility…"), seq("Ctrl+U"), [this] { showAccess(); });
     if (!Win::selfElevated())
@@ -812,6 +830,9 @@ void MainWindow::buildTray() {
             a->setChecked(p.id == m_e->profileId());
         }
         m_trayMenu->addSeparator();
+        QAction *ww = m_trayMenu->addAction(QStringLiteral("Start with Windows"), this, [] { Win::setStartWithWindows(!Win::startWithWindows()); });
+        ww->setCheckable(true);
+        ww->setChecked(Win::startWithWindows());
         if (!m_update.version.isEmpty()) m_trayMenu->addAction(QStringLiteral("Update to %1…").arg(m_update.version), this, [this] { checkUpdates(); });
         m_trayMenu->addAction(QStringLiteral("Quit"), this, &MainWindow::quit);
     });
@@ -886,28 +907,12 @@ void MainWindow::showEvent(QShowEvent *e) {
     QMainWindow::showEvent(e);
     if (!m_intro) return;
     m_intro = false;
-    intro();
+    if (m_lib->setting(QStringLiteral("intro"), true).toBool()) intro();
 }
 
-// The top row, then the panels of the page in front, then the line at the bottom come up one after the other, as the
-// page's pictures: the window is all there at once, and a key or a click ends it.
-void MainWindow::intro() {
-    QList<QWidget *> parts;
-    if (auto *top = findChild<QWidget *>(QStringLiteral("topRow"))) parts << top;
-    std::function<void(QWidget *)> add = [&](QWidget *x) {  // what a splitter holds, from left to right and top to bottom
-        if (auto *s = qobject_cast<QSplitter *>(x)) {
-            for (int i = 0; i < s->count(); ++i)
-                if (s->widget(i)->isVisible()) add(s->widget(i));
-        } else if (const auto kids = x->findChildren<QSplitter *>(Qt::FindDirectChildrenOnly); kids.size() == 1 && x->layout() && x->layout()->count() == 1) {
-            add(kids.first());
-        } else {
-            parts << x;
-        }
-    };
-    if (QWidget *page = m_pages->currentWidget()) add(page);
-    if (statusBar()->isVisible()) parts << statusBar();
-    Motion::cascade(this, parts);
-}
+// Keyrondo's icon comes together and its name appears, then the window opens from a beam of light (Motion::welcome).
+// The window is all there underneath, and a key or a click ends it.
+void MainWindow::intro() { Motion::welcome(this, QStringLiteral("Keyrondo")); }
 
 void MainWindow::bringUp() {
     isMinimized() ? showNormal() : show();

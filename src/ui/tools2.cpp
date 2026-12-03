@@ -34,6 +34,7 @@
 #include "engine/winutil.h"
 #include "ui/bindpage.h"
 #include "ui/overlay.h"
+#include "ui/motion.h"
 #include "ui/padview.h"
 #include "ui/theme.h"
 #include "ui/tools.h"
@@ -1287,12 +1288,11 @@ public:
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
         setWindowTitle(QStringLiteral("Keyrondo keys on screen"));
-        m_fade.setInterval(50);
         QObject::connect(&m_fade, &QTimer::timeout, this, [this] {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             while (!m_caps.empty() && now - m_caps.front().at > stay + 400) m_caps.pop_front();
-            if (m_caps.empty()) m_fade.stop();
             update();
+            plan(now);
         });
     }
     void add(const QString &t) {
@@ -1304,7 +1304,7 @@ public:
         while (m_caps.size() > 6) m_caps.pop_front();
         place();
         if (!isVisible()) show();
-        m_fade.start();
+        plan(now);
         update();
     }
     QStringList shown() const {
@@ -1349,6 +1349,25 @@ private:
         int n;
     };
     int px() const { return size == 0 ? 16 : size == 2 ? 32 : 22; }
+    // While one fades: once for each picture of the screen, so that it fades evenly. Until then nothing changes, and
+    // nothing is drawn: the timer waits for the first to begin.
+    void plan(qint64 now) {
+        if (m_caps.empty()) return m_fade.stop();
+        qint64 next = stay;
+        bool fading = false;
+        for (const Cap &c : m_caps) {
+            const qint64 age = now - c.at;
+            if (age >= stay) fading = true;
+            else next = qMin(next, stay - age);
+        }
+        if (fading) {
+            Motion::everyFrame(m_fade, this);
+        } else {
+            m_fade.setTimerType(Qt::PreciseTimer);
+            m_fade.setInterval(int(qMax<qint64>(1, next)));
+        }
+        m_fade.start();
+    }
     void place() {
         QScreen *s = QGuiApplication::screenAt(QCursor::pos());
         if (!s) s = QGuiApplication::primaryScreen();
@@ -1530,7 +1549,6 @@ public:
                                          "made any size; it shows what the hand presses, before Assistance or macros change anything. Not while a blocked game runs.")));
         l->addStretch(1);
         connect(m_go, &QPushButton::clicked, this, [this] { m_win ? close() : open(); });
-        m_poll.setInterval(16);
         connect(&m_poll, &QTimer::timeout, this, [this] {
             if (!m_win || !m_win->pad) return;
             for (const PadInfo &p : m_c->engine->pads().pads())
@@ -1566,6 +1584,7 @@ private:
         } else {
             e->pads().acquire(false);
             m_padOn = true;
+            Motion::everyFrame(m_poll, m_win);
             m_poll.start();
         }
         m_block = connect(e, &Engine::gameBlocked, this, [this] { close(); });

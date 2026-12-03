@@ -6,6 +6,7 @@
 
 #include "engine/clock.h"
 #include "engine/output.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -17,7 +18,6 @@ GlideOverlay::GlideOverlay(QWidget *parent) : QWidget(parent, Qt::FramelessWindo
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAccessibleName(QStringLiteral("One-button pointer"));
-    m_timer.setInterval(16);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         const qint64 now = Clock::us();
         const double d = m_speed * (now - m_last) / 1e6;
@@ -36,6 +36,7 @@ void GlideOverlay::step(double speed) {
         m_stage = 1;
         m_last = Clock::us();
         show();
+        Motion::everyFrame(m_timer, this);
         m_timer.start();
         return;
     }

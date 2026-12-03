@@ -153,6 +153,8 @@ Inspector::Inspector(FormContext *c, Document *d, QWidget *parent) : QWidget(par
     l->setSpacing(0);
     m_tabs = new QTabBar;
     m_tabs->setObjectName(QStringLiteral("innerTabs"));
+    m_tabs->setProperty("rule", true);
+    m_tabs->setAttribute(Qt::WA_StyledBackground);
     m_tabs->setDrawBase(false);
     m_tabs->setExpanding(false);
     m_tabs->addTab(QStringLiteral("Action"));
@@ -491,7 +493,7 @@ void Inspector::buildMacro() {
 
     // ---- playback
     auto *pg = new QGroupBox(QStringLiteral("Playback"));
-    pg->setVisible(!flow);
+    if (flow) pg->hide();  // never show() what has no place yet: without a parent it opens as a window of its own, for a moment
     auto *pl = new QVBoxLayout(pg);
     Def pd;
     pd.params = {P::choice("mode", "Mode", {{"once", "Play once"}, {"count", "Play a number of times"}, {"hold", "Play while pressed"}, {"toggle", "Toggle: press to start, press to stop"}, {"sequence", "Press / hold / release parts"}, {"cycle", "Next step per press"}}),

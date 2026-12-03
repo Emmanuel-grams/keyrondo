@@ -373,6 +373,9 @@ public:
 }  // namespace
 
 // ---------------------------------------------------------------- the style sheet
+// Depth, from the bottom up: the work itself in wells (@field: steps, tables, logs), the frame and page bodies (@window),
+// side and bottom panels (@panel) with a hairline where they meet the body, then controls and what floats (@raised).
+// Each surface has its edge, so parts never run into each other; in high contrast the edges do it all.
 // @names are the colours of now; longer names are replaced first, so @text doesn't eat the start of @text2.
 static const char *const SHEET = R"CSS(
 QMainWindow, QDialog { background: @window; }
@@ -417,7 +420,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit, QDateTimeEdit, QCombo
     selection-background-color: @selection; selection-color: @text;
 }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QDateEdit:hover, QTimeEdit:hover, QComboBox:hover { border-color: @borderHover; }
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QComboBox:focus, QComboBox:on, QPlainTextEdit:focus, QTextEdit:focus { border-color: @fxFocus; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QComboBox:editable:focus, QComboBox:on, QPlainTextEdit:focus, QTextEdit:focus { border-color: @fxFocus; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled { color: @text3; border-color: @line; }
 QLineEdit[bad="true"], QPlainTextEdit[bad="true"] { border-color: @bad; }
 QComboBox::drop-down { border: none; width: 24px; }
@@ -450,7 +453,8 @@ QListView, QListWidget { background: @field; border: none; outline: none; }
 QListWidget::item { border-radius: 5px; padding: @padItem; color: @text; }
 QListWidget::item:hover { background: @hover; }
 QListWidget::item:selected { background: @accentSoft; color: @text; }
-QTreeWidget, QTableWidget, QTreeView, QTableView { background: @field; border: none; outline: none; gridline-color: @line; alternate-background-color: @panel; }
+QTreeWidget, QTableWidget, QTreeView, QTableView { background: @field; border: 1px solid @line; border-radius: 6px; padding: 2px; outline: none; gridline-color: @line; alternate-background-color: @panel; }
+QListWidget[well="true"], QPlainTextEdit[well="true"] { background: @field; border: 1px solid @line; border-radius: 6px; padding: 2px; }
 QTreeWidget::item, QTableWidget::item { padding: @padRow; border: none; }
 QTreeWidget::item:hover { background: @hover; }
 QTreeWidget::item:selected, QTableWidget::item:selected { background: @accentSoft; color: @text; }
@@ -495,6 +499,8 @@ QLabel[hint="true"] { color: @text3; }
 QLabel[error="true"] { color: @bad; }
 QWidget#topRow { background: @window; border-bottom: 1px solid @line; }
 QToolButton#menuButton { padding: 0; border-radius: 6px; }
+QToolButton#settingsButton { color: @text2; padding: 2px 10px 7px 8px; }  /* its words on the tabs' line */
+QToolButton#settingsButton:hover { color: @text; }
 QTabBar#pageTabs { background: transparent; border: none; }
 QFrame#sideSwitch { background: @field; border: 1px solid @line; border-radius: 7px; }
 QPushButton#sideButton { background: transparent; border: none; border-radius: 5px; padding: 4px 12px; color: @text2; font-weight: 600; min-height: 0; }
@@ -510,11 +516,18 @@ QTabBar QToolButton::right-arrow { image: url(:/ui/right-@mode.png); width: 10px
 QTabBar QToolButton:hover { background: @raised; }
 QWidget#browserSide { background: @panel; border-right: 1px solid @line; }
 QWidget#inspector { background: @panel; border-left: 1px solid @line; }
-QTreeWidget#browserTree { background: transparent; border: none; outline: none; show-decoration-selected: 0; icon-size: 14px; }
+QTreeWidget#browserTree { background: transparent; border: none; border-radius: 0; padding: 0; outline: none; show-decoration-selected: 0; icon-size: 14px; }
 QTreeWidget#browserTree::item { padding: @padBrowser; border-radius: 5px; }
 QTreeWidget#browserTree::item:hover { background: @hover; }
 QTreeWidget#browserTree::item:selected { background: @accentSoft; color: @text; }
-QListView#actionList { background: @window; }
+QTreeWidget#browserTree[library="true"]::item, QTreeWidget#browserTree[library="true"]::item:hover, QTreeWidget#browserTree[library="true"]::item:selected { background: transparent; border: none; }
+QTreeWidget#browserTree[library="true"]::branch { background: transparent; image: none; }
+QTreeWidget#browserTree[library="true"]::branch:has-children:closed { image: url(:/ui/right-@mode.png); }
+QTreeWidget#browserTree[library="true"]::branch:has-children:open { image: url(:/ui/down-@mode.png); }
+QPushButton[compact="true"] { padding: 3px 10px; min-height: 0; }
+QListView#actionList { background: @field; border: 1px solid @line; border-radius: 8px; padding: 3px 0; }
+QWidget#bottomPanel, QWidget#transport { background: @panel; border-top: 1px solid @line; }
+QTabBar#innerTabs[rule="true"] { border-bottom: 1px solid @line; }
 QLabel#browserTitle { font-size: 20px; font-weight: 600; }
 QLineEdit#macroName { font-size: 15px; font-weight: 600; background: transparent; border: 1px solid transparent; padding: 2px 4px; }
 QLineEdit#macroName:hover { border-color: @border; }

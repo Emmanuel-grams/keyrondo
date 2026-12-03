@@ -237,7 +237,7 @@ static QTreeWidget *table(const QStringList &cols) {
 
 ActivityPage::ActivityPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     auto *lay = new QVBoxLayout(this);
-    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setContentsMargins(8, 2, 8, 8);  // its tables are wells: room around them
     auto *split = new QSplitter(Qt::Vertical);
     lay->addWidget(split);
     auto *upper = new QSplitter(Qt::Horizontal);
@@ -270,7 +270,7 @@ ActivityPage::ActivityPage(FormContext *c, QWidget *parent) : QWidget(parent), m
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(2000);
-    m_log->setStyleSheet(QStringLiteral("QPlainTextEdit { border: none; border-radius: 0; }"));
+    m_log->setProperty("well", true);
     QFont mono(QStringLiteral("Consolas"));
     mono.setPointSizeF(9.5);
     m_log->setFont(mono);
@@ -407,6 +407,10 @@ SettingsDialog::SettingsDialog(FormContext *c, QWidget *parent) : QDialog(parent
     };
     v1->addWidget(start);
     v1->addWidget(check("closeToTray", true, QStringLiteral("Closing the window keeps Keyrondo running in the notification area")));
+    QCheckBox *intro = check("intro", true, QStringLiteral("Play the start-up animation"));
+    intro->setToolTip(QStringLiteral("Keyrondo's icon and name, then the window opens. A key or a click skips it. "
+                                     "Never when Accessibility › Movement is Less, or is As in Windows with Windows' animation effects off."));
+    v1->addWidget(intro);
     l->addWidget(g1);
     auto *g2 = new QGroupBox(QStringLiteral("Keys that work everywhere"));
     auto *f2 = new QFormLayout(g2);

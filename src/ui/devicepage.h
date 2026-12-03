@@ -27,16 +27,23 @@ class KeyTimeline : public QWidget {
     Q_OBJECT
 public:
     explicit KeyTimeline(QWidget *parent = nullptr);
-    void setPresses(const QVector<KeyPress> &p) { m_p = p, update(); }
+    // what it shows, read anew for each picture: what was pressed comes in at once
+    void setSource(const QVector<KeyPress> *p) { m_p = p, changed(); }
+    void changed();  // something was pressed or let go
     void setSpan(double seconds) { m_span = qint64(seconds * 1e6), update(); }
+    void freeze(qint64 at);  // stops the clock there; 0 lets it run again
+    int frameMs() const { return m_frames.isActive() ? m_frames.interval() : 0; }  // 0: still
     QSize sizeHint() const override { return {500, 150}; }
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void showEvent(QShowEvent *) override { changed(); }
+    void hideEvent(QHideEvent *) override { m_frames.stop(); }
 
 private:
-    QVector<KeyPress> m_p;
-    qint64 m_span = 4000000;
+    const QVector<KeyPress> *m_p = nullptr;
+    qint64 m_span = 4000000, m_frozen = 0;
+    QTimer m_frames;  // while bars are on it, once a picture: they slide along evenly
 };
 
 class KeyCheck : public QWidget {

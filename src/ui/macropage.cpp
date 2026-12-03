@@ -1,5 +1,6 @@
 #include "ui/macropage.h"
 
+#include <algorithm>
 #include <cmath>
 #include <QApplication>
 #include <QDateTime>
@@ -19,6 +20,9 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStyledItemDelegate>
+#include <QPainter>
+#include <QCursor>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -32,9 +36,54 @@
 #include "ui/custom.h"
 #include "ui/motion.h"
 #include "ui/theme.h"
+#include "ui/widgets.h"
 
 namespace {
-enum { IdRole = Qt::UserRole, FolderRole };
+enum { IdRole = Qt::UserRole, FolderRole, SectionRole, KeyRole };
+
+// Where a drop puts the macros: a folder, its macros, the "All" heading, a macro in no folder or the empty space below.
+static bool dropFolder(QTreeWidgetItem *i, QString *folder) {
+    folder->clear();
+    if (!i) return true;
+    if (i->data(0, FolderRole).isValid()) return *folder = i->data(0, FolderRole).toString(), true;
+    if (QTreeWidgetItem *p = i->parent()) return p->data(0, FolderRole).isValid() ? (*folder = p->data(0, FolderRole).toString(), true) : false;
+    return i->data(0, IdRole).isValid();
+}
+
+// The second column: a hotkey as a key cap, anything else (plays, a count, "off") as quiet small text.
+class LibraryDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
+        const QString t = ix.column() == 1 ? ix.data().toString() : QString();
+        if (t.isEmpty()) return QStyledItemDelegate::paint(p, o, ix);
+        const QFont f = Theme::font(Theme::Type::Caption);
+        const QFontMetrics fm(f);
+        const bool sel = o.state & QStyle::State_Selected, off = ix.siblingAtColumn(0).data(Qt::ForegroundRole).isValid();
+        p->save();
+        p->setFont(f);
+        if (ix.data(KeyRole).toBool()) {
+            const int w = fm.horizontalAdvance(t) + 12, h = fm.height() + 4;
+            const QRectF r(o.rect.right() - 6 - w + 0.5, o.rect.center().y() - h / 2 + 0.5, w, h);
+            p->setRenderHint(QPainter::Antialiasing);
+            p->setPen(Theme::high() ? Theme::TEXT : Theme::BORDER);
+            p->setBrush(Theme::PANEL_2);
+            p->drawRoundedRect(r, 4, 4);
+            p->setPen(off ? Theme::TEXT_3 : sel ? Theme::TEXT : Theme::TEXT_DIM);
+            p->drawText(r, Qt::AlignCenter, t);
+        } else {
+            p->setPen(off && !sel ? Theme::TEXT_3 : Theme::TEXT_DIM);
+            p->drawText(QRect(o.rect).adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, t);
+        }
+        p->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
+        QSize s = QStyledItemDelegate::sizeHint(o, ix);
+        if (ix.column() == 1 && !ix.data().toString().isEmpty())
+            s.setWidth(QFontMetrics(Theme::font(Theme::Type::Caption)).horizontalAdvance(ix.data().toString()) + (ix.data(KeyRole).toBool() ? 24 : 14));
+        return s;
+    }
+};
 
 class MacroTree : public QTreeWidget {  // drag macros into folders
 public:
@@ -48,6 +97,28 @@ public:
     }
 
 protected:
+    void drawRow(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
+        if (!ix.data(SectionRole).toBool()) {
+            const bool sel = selectionModel() && selectionModel()->isSelected(ix);
+            const QModelIndex at = viewport()->underMouse() ? indexAt(viewport()->mapFromGlobal(QCursor::pos())) : QModelIndex();
+            const bool hov = at.isValid() && at.row() == ix.row() && at.parent() == ix.parent();
+            if (sel || hov) {
+                const QRectF r = QRectF(0, o.rect.y(), viewport()->width(), o.rect.height()).adjusted(2.5, 1.5, -2.5, -1.5);
+                p->save();
+                p->setRenderHint(QPainter::Antialiasing);
+                p->setPen(Theme::high() ? QPen(sel ? Theme::ACCENT : Theme::BORDER, 1) : QPen(Qt::NoPen));
+                p->setBrush(sel ? Theme::accentSoft() : Theme::hover());
+                p->drawRoundedRect(r, Theme::R_ROW, Theme::R_ROW);
+                if (sel && open && ix.data(IdRole).toString() == open()) {
+                    p->setPen(Qt::NoPen);
+                    p->setBrush(Theme::ACCENT);
+                    p->drawRoundedRect(QRectF(r.left() + 2, r.center().y() - 7, 3, 14), 1.5, 1.5);
+                }
+                p->restore();
+            }
+        }
+        QTreeWidget::drawRow(p, o, ix);
+    }
     // Resting on a macro tells only what its row doesn't: the note, or a name that is cut off. Nothing for the open
     // one, whose name and note are in the editor already, so a click is never followed by a box saying it again.
     bool viewportEvent(QEvent *e) override {
@@ -71,14 +142,13 @@ protected:
     }
     void dragMoveEvent(QDragMoveEvent *e) override {
         QTreeWidget::dragMoveEvent(e);
-        QTreeWidgetItem *i = itemAt(e->position().toPoint());
-        if (i && (i->data(0, FolderRole).isValid() || (i->parent() && i->parent()->data(0, FolderRole).isValid()))) e->acceptProposedAction();
+        QString f;
+        if (dropFolder(itemAt(e->position().toPoint()), &f)) e->acceptProposedAction();
         else e->ignore();
     }
     void dropEvent(QDropEvent *e) override {
-        QTreeWidgetItem *i = itemAt(e->position().toPoint());
-        if (i && !i->data(0, FolderRole).isValid()) i = i->parent();
-        if (i && moved) moved(ids(), i->data(0, FolderRole).toString());
+        QString f;
+        if (dropFolder(itemAt(e->position().toPoint()), &f) && moved) moved(ids(), f);
         e->setDropAction(Qt::IgnoreAction);
         e->accept();
     }
@@ -110,8 +180,15 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     side->setObjectName(QStringLiteral("browserSide"));
     side->setAttribute(Qt::WA_StyledBackground);
     auto *sl = new QVBoxLayout(side);
-    sl->setContentsMargins(8, 10, 8, 10);
+    sl->setContentsMargins(8, 10, 8, 8);
     sl->setSpacing(8);
+    auto *bRec = flows() ? Theme::iconButton(QStringLiteral("library"), QStringLiteral("From a recipe…"))
+                         : Theme::iconButton(QStringLiteral("record"), QStringLiteral("Record a new macro (Ctrl+Shift+R)"));
+    if (!flows()) bRec->setStyleSheet(QStringLiteral("QToolButton { color: %1; }").arg(Theme::PLAYHEAD.name()));
+    auto *bImp = Theme::iconButton(QStringLiteral("import"), flows() ? QStringLiteral("Import flows…") : QStringLiteral("Import macros…"));
+    auto *bNew = newButton(flows() ? QStringLiteral("New flow") : QStringLiteral("New macro"), flows() ? QStringLiteral("New flow (Ctrl+N)") : QStringLiteral("New macro (Ctrl+N)"));
+    sl->addWidget(sideHeading(flows() ? QStringLiteral("Flows") : QStringLiteral("Macros"), &m_count, {bRec, bImp, bNew}));
+    m_count->setAccessibleName(flows() ? QStringLiteral("Number of flows") : QStringLiteral("Number of macros"));
     m_search = new QLineEdit;
     m_search->setPlaceholderText(flows() ? QStringLiteral("Search flows  (Ctrl+F)") : QStringLiteral("Search macros  (Ctrl+F)"));
     m_search->setClearButtonEnabled(true);
@@ -119,9 +196,12 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     auto *tree = new MacroTree;
     m_tree = tree;
     m_tree->setObjectName(QStringLiteral("browserTree"));
+    m_tree->setProperty("library", true);
+    m_tree->setItemDelegate(new LibraryDelegate(m_tree));
     m_tree->setHeaderHidden(true);
     m_tree->setColumnCount(2);
     m_tree->setIndentation(14);
+    emptyHint(m_tree, flows() ? QStringLiteral("No flows to show") : QStringLiteral("No macros to show"));
     m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -138,13 +218,6 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
         lib()->touch();
     };
     sl->addWidget(m_tree, 1);
-    auto *bNew = new QPushButton(flows() ? QStringLiteral("New flow") : QStringLiteral("New macro"));
-    auto *bRec = new QPushButton(flows() ? QStringLiteral("From a recipe…") : QStringLiteral("Record a new macro"));
-    auto *bImp = new QPushButton(QStringLiteral("Import…"));
-    for (auto *b : {bNew, bRec, bImp}) {
-        b->setFocusPolicy(Qt::TabFocus);
-        sl->addWidget(b);
-    }
     connect(bNew, &QPushButton::clicked, this, [this] {
         newMacro();
         m_name->setFocus();
@@ -185,8 +258,10 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     m_main->setCollapsible(0, false);
     lay->addWidget(m_main, 1);
 
-    // ---- transport
+    // ---- transport: the bottom of the bottom panel
     auto *bar = new QWidget;
+    bar->setObjectName(QStringLiteral("transport"));
+    bar->setAttribute(Qt::WA_StyledBackground);
     auto *bl = new QHBoxLayout(bar);
     bl->setContentsMargins(8, 3, 8, 5);
     bl->setSpacing(2);
@@ -323,7 +398,7 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
             m_run = id;
             m_list->setFailed(0, {});
             if (m_panel) m_panel->began();
-            m_poll.start(33);
+            follow();
         }
         if (Macro *m = lib()->macro(macro); m && m->side == m_side) {
             ++m->runs;
@@ -366,7 +441,7 @@ void MacroPage::buildQuick() {
 
 void MacroPage::buildCenter(QWidget *w) {
     auto *l = new QVBoxLayout(w);
-    l->setContentsMargins(10, 8, 6, 0);
+    l->setContentsMargins(12, 8, 12, 12);  // the step list is a well: room on every side
     l->setSpacing(6);
     auto *head = new QHBoxLayout;
     head->setSpacing(4);
@@ -483,29 +558,37 @@ void MacroPage::refreshTree() {
     const QString current = m_doc->id();
     QSet<QString> closed;
     for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
-        if (!m_tree->topLevelItem(i)->isExpanded()) closed.insert(m_tree->topLevelItem(i)->text(0));
+        if (QTreeWidgetItem *t = m_tree->topLevelItem(i); t->childCount() && !t->isExpanded()) closed.insert(t->text(0));
     const int scroll = m_tree->verticalScrollBar()->value();
     m_tree->clear();
     const QStringList words = m_search->text().toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QSet<QString> running;
     for (const RunInfo &r : m_c->engine->runs()) running.insert(r.macroId);
     const QString column = lib()->setting(QStringLiteral("custColumn")).toString(), sort = lib()->setting(QStringLiteral("custSort")).toString();
+    QFont headFont = Theme::font(Theme::Type::Caption);
+    headFont.setWeight(QFont::DemiBold);
     auto section = [&](const QString &t) {
         auto *i = new QTreeWidgetItem(m_tree, {t});
         i->setFlags(Qt::ItemIsEnabled);
-        i->setForeground(0, Theme::TEXT_DIM);
+        i->setData(0, SectionRole, true);
+        i->setFont(0, headFont);
+        i->setTextAlignment(0, Qt::AlignLeft | Qt::AlignBottom);
+        i->setSizeHint(0, QSize(0, 28));
+        i->setData(0, Qt::ForegroundRole, QBrush(Theme::TEXT_DIM));
         i->setData(1, Qt::AccessibleTextRole, t);
         return i;
     };
     auto add = [&](QTreeWidgetItem *parent, const Macro &m) {
-        auto *i = new QTreeWidgetItem(parent, {m.name});
+        auto *i = parent ? new QTreeWidgetItem(parent, {m.name}) : new QTreeWidgetItem(m_tree, {m.name});
         i->setData(0, IdRole, m.id);
         const bool run = running.contains(m.id);
-        i->setIcon(0, Theme::icon(run ? QStringLiteral("play") : flows() ? QStringLiteral("branch") : QStringLiteral("bolt"), 13, run ? Theme::PLAYHEAD : m.on ? Theme::ACCENT : Theme::tone(0x5a, 0x5a, 0x60)));
-        if (!m.on) i->setForeground(0, Theme::tone(0x6a, 0x6a, 0x70));
+        // quiet icons: the mark of the open one, a playing one and the key caps carry the colour
+        i->setIcon(0, Theme::icon(run ? QStringLiteral("play") : flows() ? QStringLiteral("branch") : QStringLiteral("bolt"), 13, run ? Theme::PLAYHEAD : m.on ? Theme::TEXT_DIM : Theme::TEXT_3));
+        if (!m.on) i->setForeground(0, Theme::TEXT_3);
         QString key;
         for (const Trigger &t : m.triggers)
             if (t.on && t.kind == QLatin1String("hotkey") && key.isEmpty()) key = t.p.value("keys").toString();
+        const bool isKey = !key.isEmpty();
         if (flows() && key.isEmpty())
             for (const Trigger &t : m.triggers)
                 if (t.on && key.isEmpty()) {
@@ -514,6 +597,7 @@ void MacroPage::refreshTree() {
                     if (key.size() > 14) key = key.left(13) + QStringLiteral("…");
                 }
         i->setText(1, column == QLatin1String("plays") ? (m.runs ? QStringLiteral("%1×").arg(m.runs) : QString()) : column == QLatin1String("actions") ? QString::number(m.actions.size()) : column == QLatin1String("none") ? QString() : key);
+        i->setData(1, KeyRole, isKey && column != QLatin1String("plays") && column != QLatin1String("actions") && column != QLatin1String("none"));
         i->setForeground(1, Theme::TEXT_DIM);
         i->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         i->setToolTip(0, m.note.simplified());   // a long name shows whole when it's cut off: MacroTree
@@ -545,17 +629,13 @@ void MacroPage::refreshTree() {
             if (m->favourite) add(f, *m);
         f->setExpanded(!closed.contains(f->text(0)));
     }
-    auto *root = section(flows() ? QStringLiteral("Flows") : QStringLiteral("Macros"));
-    root->setData(0, FolderRole, QString());
-    root->setForeground(1, Theme::TEXT_DIM);
-    root->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-    for (const Macro *m : all)
-        if (m->folder.isEmpty()) keep(add(root, *m), m);
-    root->setText(1, root->childCount() ? QString::number(root->childCount()) : QString());
-    root->setExpanded(!closed.contains(root->text(0)));
+    if (m_tree->topLevelItemCount()) {  // under the favourites, a heading for the rest; dropped on it, macros leave their folder
+        auto *rest = section(flows() ? QStringLiteral("All flows") : QStringLiteral("All macros"));
+        rest->setData(0, FolderRole, QString());
+    }
     for (const QString &f : lib()->allFolders(m_side)) {
         auto *i = new QTreeWidgetItem(m_tree, {f});
-        i->setIcon(0, Theme::icon(QStringLiteral("folder"), 13));
+        i->setIcon(0, Theme::icon(QStringLiteral("folder"), 13, Theme::TEXT_DIM));
         i->setData(0, FolderRole, f);
         int n = 0, on = 0;
         for (const Macro *m : all)
@@ -570,6 +650,10 @@ void MacroPage::refreshTree() {
         i->setExpanded(!closed.contains(f) || !words.isEmpty());
         if (!n && !words.isEmpty()) i->setHidden(true);
     }
+    for (const Macro *m : all)  // after the folders, as files after folders
+        if (m->folder.isEmpty()) keep(add(nullptr, *m), m);
+    const qsizetype total = std::count_if(lib()->macros.cbegin(), lib()->macros.cend(), [this](const Macro &m) { return m.side == m_side; });
+    m_count->setText(words.isEmpty() ? QString::number(total) : QStringLiteral("%1 of %2").arg(all.size()).arg(total));
     if (cur) m_tree->setCurrentItem(cur);
     m_tree->verticalScrollBar()->setValue(scroll);
     m_building = false;
@@ -590,7 +674,7 @@ void MacroPage::open(const QString &id) {
         for (const RunInfo &r : m_c->engine->runs())
             if (r.macroId == id) {
                 m_run = r.id;
-                m_poll.start(33);
+                follow();
             }
         Q_UNUSED(m)
     }
@@ -1027,7 +1111,7 @@ void MacroPage::play(int from, int to, bool step) {
     if (back) Win::activate(m_lastWindow);
     QTimer::singleShot(int(delay * 1000), this, [this, id, o] {
         m_run = m_c->engine->startMacro(id, o);
-        m_poll.start(33);
+        follow();
     });
 }
 
@@ -1046,6 +1130,12 @@ void MacroPage::stepOnce() {
             r->step();
         } else r->setPaused(true);
     } else play(0, -1, true);
+}
+
+// While it runs: the playhead once for each picture of the screen, so that it glides; the rest about 30 times a second.
+void MacroPage::follow() {
+    Motion::everyFrame(m_poll, this);
+    m_poll.start();
 }
 
 void MacroPage::poll() {
@@ -1077,6 +1167,9 @@ void MacroPage::poll() {
         if (m_timeline->view->inFrames()) in = Frames::frames(in, r->shownFps());
         if (!Access::lessMotion()) m_timeline->view->setPlayhead(m_timeline->view->timeOf(row) + qMin(dur, in));
     }
+    const qint64 now = Clock::us();
+    if (now - m_textAt < 33000) return;
+    m_textAt = now;
     if (flows()) m_time->setText(TimelineView::timecode(double(r->elapsedUs()) / 1000));
     else if (m_timeline->view->inFrames()) m_time->setText(QStringLiteral("frame %1 / %2   ·   %3 a second%4").arg(r->frame()).arg(qRound64(m_timeline->view->duration()) + 1).arg(Frames::rate(r->onPictures() ? std::round(r->shownFps()) : r->shownFps()), r->onPictures() ? QStringLiteral(", read") : QString()));
     else m_time->setText(TimelineView::timecode(double(r->elapsedUs()) / 1000) + QStringLiteral(" / ") + TimelineView::timecode(m_timeline->view->duration() * 100 / qMax(1.0, r->speed.load())));

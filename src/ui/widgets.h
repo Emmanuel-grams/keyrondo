@@ -56,3 +56,8 @@ private:
 
 // An empty list says so, in the middle of where its rows would be.
 void emptyHint(QAbstractItemView *view, const QString &text);
+
+// The heading of a side panel: its name, how many there are (when `count` is given), and at the right what adds to it.
+QWidget *sideHeading(const QString &title, QLabel **count, const QList<QWidget *> &actions);
+// The "New" button of such a heading: a plus and one word; what it makes is in its name and its tip.
+QPushButton *newButton(const QString &name, const QString &tip);

@@ -540,6 +540,8 @@ void TimelineView::resizeEvent(QResizeEvent *) {
 
 // -------------------------------------------------------------------------------------------------- panel
 TimelinePanel::TimelinePanel(Document *d, QWidget *parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("bottomPanel"));
+    setAttribute(Qt::WA_StyledBackground);
     auto *l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(0);

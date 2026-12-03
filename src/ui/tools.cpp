@@ -21,6 +21,7 @@
 #include <cmath>
 
 #include "core/defs.h"
+#include "engine/clock.h"
 #include "engine/engine.h"
 #include "engine/screen.h"
 #include "engine/winutil.h"
@@ -93,20 +94,26 @@ static bool ownWindowAt(QPoint p) { return Win::info(Win::at(p)).pid == quint32(
 // ------------------------------------------------------------------------------------------------ the page
 ToolsPage::ToolsPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     auto *l = new QHBoxLayout(this);
-    l->setContentsMargins(16, 16, 16, 16);
-    l->setSpacing(24);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->setSpacing(0);
+    auto *panel = new QWidget;
+    panel->setObjectName(QStringLiteral("browserSide"));
+    panel->setAttribute(Qt::WA_StyledBackground);
+    panel->setFixedWidth(256);
+    auto *pl = new QVBoxLayout(panel);
+    pl->setContentsMargins(8, 10, 8, 10);
     m_list = new QTreeWidget;
     m_list->setObjectName(QStringLiteral("browserTree"));
     m_list->setHeaderHidden(true);
     m_list->setRootIsDecorated(false);
     m_list->setIndentation(0);
-    m_list->setFixedWidth(240);
     m_list->setAccessibleName(QStringLiteral("Tools"));
     m_list->setStyleSheet(QStringLiteral("QTreeWidget::item { padding: 3px 4px; }"));
-    l->addWidget(m_list);
+    pl->addWidget(m_list);
+    l->addWidget(panel);
     auto *side = new QWidget;  // the chosen tool, with its name: what changes as a whole
     auto *right = new QVBoxLayout(side);
-    right->setContentsMargins(0, 0, 0, 0);
+    right->setContentsMargins(24, 16, 16, 16);
     right->setSpacing(6);
     m_title = new QLabel;
     Theme::type(m_title, Theme::Type::Subtitle);
@@ -513,7 +520,6 @@ public:
         connect(m_key, &QComboBox::activated, this, [this] { m_c->lib->setSetting(QStringLiteral("toolCopyKey"), m_key->currentData()); });
         connect(move, &QPushButton::clicked, this, [this] { emit useInMacro(action(QStringLiteral("mouse.move"))); });
         connect(click, &QPushButton::clicked, this, [this] { emit useInMacro(action(QStringLiteral("mouse.click"))); });
-        m_timer.setInterval(80);
         connect(&m_timer, &QTimer::timeout, this, &Pointer::tick);
         set(QPoint(0, 0), QColor(Qt::black), {}, {});
     }
@@ -523,6 +529,7 @@ public:
         put(m_key->currentData().toString());
     }
     void shown(bool on) override {
+        Motion::everyFrame(m_timer, this);
         if (on) m_timer.start();
         else m_timer.stop();
     }
@@ -587,6 +594,10 @@ private:
         if (m_freeze->isChecked() || (QApplication::queryKeyboardModifiers() & Qt::ControlModifier)) return;
         const QPoint p = m_c->engine->out().cursor();
         if (ownWindowAt(p)) return;   // reaching for the buttons: the values stay
+        // once a picture while the pointer moves; still, what is under it is looked at ten times a second
+        const qint64 now = Clock::us();
+        if (p == m_p && now - m_at < 100000) return;
+        m_at = now;
         const QImage img = Screen::grab(QRect(p - QPoint(5, 5), QSize(11, 11)));
         if (img.isNull()) return;
         QPixmap pm(176, 176);
@@ -599,7 +610,10 @@ private:
         m_zoom->setPixmap(pm);
         const Win::Info w = Win::info(Win::at(p));
         Win::Element e = m_e;
-        if (++m_n % 5 == 0) e = Win::uiAt(p);
+        if (now - m_uiAt > 400000) {  // slow to ask
+            m_uiAt = now;
+            e = Win::uiAt(p);
+        }
         set(p, img.pixelColor(5, 5), w, e);
     }
     QLabel *m_zoom, *m_pos, *m_wpos, *m_hex, *m_rgb, *m_swatch, *m_win, *m_elem;
@@ -610,7 +624,7 @@ private:
     QColor m_col;
     Win::Info m_w;
     Win::Element m_e;
-    int m_n = 0;
+    qint64 m_at = 0, m_uiAt = 0;
 };
 
 // ================================================================================================ colours

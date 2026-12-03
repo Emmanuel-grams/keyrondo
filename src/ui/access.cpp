@@ -1,21 +1,35 @@
 #include "ui/access.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QAccessible>
 #include <QAccessibleAnnouncementEvent>
 #include <QApplication>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSizeGrip>
+#include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -56,25 +70,21 @@ bool high(const Look &l) { return l.contrast == QLatin1String("high") || (l.cont
 bool lessMotion() { return g_still; }
 
 // ------------------------------------------------------------------------------------------ the focus's frame
-// A thin frame around what the Tab key went to; with the setting a thick one around whatever has the focus.
+// A thin frame around what the Tab key went to, until the next click anywhere; with the setting a thick one around
+// whatever has the focus.
 class Ring : public QWidget {
 public:
     explicit Ring(bool strong) : m_strong(strong) {
+        setObjectName(QStringLiteral("focusRing"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_NoSystemBackground);
         setFocusPolicy(Qt::NoFocus);
-        m_timer.setInterval(80);  // what's in a scroll area moves without being told
-        connect(&m_timer, &QTimer::timeout, this, [this] { place(); });
     }
     void follow(QWidget *w, bool keyboard) {
         m_w = w && (m_strong || keyboard) ? w : nullptr;
-        if (!m_w) {
-            m_timer.stop();
-            hide();
-            return;
-        }
+        watch();
+        if (!m_w) return hide();
         place();
-        m_timer.start();
     }
 
 protected:
@@ -90,7 +100,31 @@ protected:
         p.drawRoundedRect(QRectF(rect()).adjusted(2.5, 2.5, -2.5, -2.5), 5, 5);
     }
 
+    // It moves with what it's around, in the same picture: when that or anything it lies in moves or changes size (a
+    // scroll area scrolls by moving what it holds). Nothing to do while nothing moves.
+    bool eventFilter(QObject *o, QEvent *e) override {
+        switch (e->type()) {
+        case QEvent::Move: case QEvent::Resize: case QEvent::Show: case QEvent::Hide: case QEvent::ParentChange:
+            if (m_w) {
+                if (e->type() == QEvent::ParentChange) watch();
+                place();
+            }
+            break;
+        default: break;
+        }
+        return QWidget::eventFilter(o, e);
+    }
+
 private:
+    void watch() {
+        for (const QPointer<QWidget> &x : std::as_const(m_watched))
+            if (x) x->removeEventFilter(this);
+        m_watched.clear();
+        for (QWidget *x = m_w; x && !x->isWindow(); x = x->parentWidget()) {
+            x->installEventFilter(this);
+            m_watched << x;
+        }
+    }
     void place() {
         if (!m_w || !m_w->isVisible()) return hide();
         QWidget *top = m_w->window();
@@ -107,7 +141,7 @@ private:
     }
     bool m_strong;
     QPointer<QWidget> m_w;
-    QTimer m_timer;
+    QList<QPointer<QWidget>> m_watched;
 };
 
 // ------------------------------------------------------------------------------------------------- names
@@ -166,6 +200,41 @@ static void fit(QDialog *d) {
     d->resize(qMin(w + 18, room.width()), room.height());
 }
 
+// What shows that it has the focus by its edge: a field.
+static bool isField(const QWidget *w) {
+    return qobject_cast<const QLineEdit *>(w) || qobject_cast<const QAbstractSpinBox *>(w) || qobject_cast<const QComboBox *>(w) ||
+           qobject_cast<const QPlainTextEdit *>(w) || qobject_cast<const QTextEdit *>(w);
+}
+
+// Where a click does something of its own, so a field keeps its focus meanwhile: a button, a list, a scroll bar, a link…
+static bool doesSomething(const QWidget *w) {
+    for (; w; w = w->parentWidget()) {
+        if (qobject_cast<const QAbstractButton *>(w) || qobject_cast<const QAbstractSlider *>(w) || qobject_cast<const QTabBar *>(w) ||
+            qobject_cast<const QMenu *>(w) || qobject_cast<const QMenuBar *>(w) || qobject_cast<const QToolBar *>(w) ||
+            qobject_cast<const QAbstractItemView *>(w) || qobject_cast<const QSplitterHandle *>(w) || qobject_cast<const QSizeGrip *>(w) ||
+            isField(w))
+            return true;
+        if (const auto *l = qobject_cast<const QLabel *>(w)) {  // every label may have links; one with a link, or text to select
+            const auto in = l->textInteractionFlags();
+            if ((in & Qt::TextSelectableByMouse) || ((in & Qt::LinksAccessibleByMouse) && l->text().contains(QLatin1String("<a "), Qt::CaseInsensitive))) return true;
+        }
+        if (w->isWindow()) break;
+    }
+    return false;
+}
+
+// A click on the window's surface, where nothing takes the focus, takes it from a field, as a click on a page does: its
+// lit edge goes with it.
+static void clickedOn(QWidget *t) {
+    QWidget *f = QApplication::focusWidget();
+    if (!f || f->window() != t->window() || !isField(f) || doesSomething(t)) return;
+    for (QWidget *p = t; p; p = p->parentWidget()) {
+        if (p->focusPolicy() & Qt::ClickFocus) return;  // Qt gives it the focus itself
+        if (p->isWindow()) break;
+    }
+    f->clearFocus();
+}
+
 class Filter : public QObject {
 public:
     Filter(bool strong, QObject *parent) : QObject(parent), m_strong(strong) {
@@ -179,15 +248,25 @@ public:
 protected:
     bool eventFilter(QObject *o, QEvent *e) override {
         switch (e->type()) {
-        case QEvent::FocusIn: {
-            const auto r = static_cast<QFocusEvent *>(e)->reason();
-            if (r == Qt::TabFocusReason || r == Qt::BacktabFocusReason || r == Qt::ShortcutFocusReason) m_keyboard = true;
+        case QEvent::FocusIn:
+            // Alt and a letter. Not the "Tab" Qt gives when it moves the focus on by itself, because what had it went
+            // away: a click on another page's tab does that.
+            if (static_cast<QFocusEvent *>(e)->reason() == Qt::ShortcutFocusReason) m_keyboard = true;
+            break;
+        case QEvent::KeyPress: {
+            const auto *k = static_cast<QKeyEvent *>(e);
+            if ((k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) && !(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) m_keyboard = true;
             break;
         }
-        case QEvent::KeyPress:
-            if (const int k = static_cast<QKeyEvent *>(e)->key(); k == Qt::Key_Tab || k == Qt::Key_Backtab) m_keyboard = true;
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
+            if (m_keyboard) {  // the frame goes with the first click, wherever it lands
+                m_keyboard = false;
+                if (m_ring) m_ring->follow(QApplication::focusWidget(), false);
+            }
+            // once, for the part that was clicked: its parents get the click after it when it doesn't take it
+            if (auto *w = qobject_cast<QWidget *>(o); w && !w->childAt(static_cast<QMouseEvent *>(e)->position().toPoint())) clickedOn(w);
             break;
-        case QEvent::MouseButtonPress: m_keyboard = false; break;
         case QEvent::ToolTipChange: case QEvent::Polish: case QEvent::Show:
             if (o->isWidgetType()) nameIt(static_cast<QWidget *>(o));
             if (e->type() == QEvent::Show)

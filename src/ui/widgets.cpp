@@ -173,3 +173,33 @@ private:
 }  // namespace
 
 void emptyHint(QAbstractItemView *view, const QString &text) { new Hint(view, text); }
+
+QWidget *sideHeading(const QString &title, QLabel **count, const QList<QWidget *> &actions) {
+    auto *w = new QWidget;
+    auto *h = new QHBoxLayout(w);
+    h->setContentsMargins(6, 0, 0, 0);
+    h->setSpacing(2);
+    auto *t = new QLabel(title);
+    Theme::type(t, Theme::Type::Subtitle);
+    h->addWidget(t);
+    if (count) {
+        h->addSpacing(6);
+        *count = Theme::dim({});
+        h->addWidget(*count, 0, Qt::AlignBottom);
+    }
+    h->addStretch(1);
+    for (QWidget *a : actions) {
+        if (qobject_cast<QPushButton *>(a)) h->addSpacing(4);
+        h->addWidget(a);
+    }
+    return w;
+}
+
+QPushButton *newButton(const QString &name, const QString &tip) {
+    auto *b = new QPushButton(Theme::icon(QStringLiteral("add"), 12), QStringLiteral("New"));
+    b->setAccessibleName(name);
+    b->setToolTip(tip);
+    b->setFocusPolicy(Qt::TabFocus);
+    b->setProperty("compact", true);
+    return b;
+}

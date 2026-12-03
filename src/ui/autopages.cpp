@@ -122,8 +122,10 @@ static void look(const QString &name, const QVariant &v, QWidget *parent) {
 
 // ================================================================================================ RunPanel
 RunPanel::RunPanel(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
+    setObjectName(QStringLiteral("bottomPanel"));
+    setAttribute(Qt::WA_StyledBackground);
     auto *l = new QHBoxLayout(this);
-    l->setContentsMargins(0, 0, 0, 0);
+    l->setContentsMargins(8, 0, 8, 8);
     auto *s = new QSplitter(Qt::Horizontal);
     l->addWidget(s);
     m_vars = tree({QStringLiteral("Variable"), QStringLiteral("Kind"), QStringLiteral("Value")});
@@ -135,7 +137,7 @@ RunPanel::RunPanel(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(1000);
     m_log->setFont(mono());
-    m_log->setStyleSheet(QStringLiteral("QPlainTextEdit { border: none; border-radius: 0; }"));
+    m_log->setProperty("well", true);
     m_log->setAccessibleName(QStringLiteral("What it said"));
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"), 13);
     m_log->setPlaceholderText(QStringLiteral("Each step shows here while the flow runs"));
@@ -273,7 +275,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const double rad = 7 * Theme::corners();
-        p.setPen(QPen(isChecked() || hasFocus() ? Theme::ACCENT : underMouse() ? Theme::TEXT_DIM : Theme::BORDER, isChecked() ? 1.6 : 1));
+        p.setPen(QPen(isChecked() ? Theme::ACCENT : underMouse() ? Theme::TEXT_DIM : Theme::BORDER, isChecked() ? 1.6 : 1));
         p.setBrush(isChecked() ? Theme::SELECTED : underMouse() ? Theme::PANEL_2 : Theme::PANEL);
         p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), rad, rad);
         const QColor c = Theme::category(m_r.cat);
@@ -602,8 +604,11 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     side->setObjectName(QStringLiteral("browserSide"));
     side->setAttribute(Qt::WA_StyledBackground);
     auto *sl = new QVBoxLayout(side);
-    sl->setContentsMargins(8, 10, 8, 10);
+    sl->setContentsMargins(8, 10, 8, 8);
     sl->setSpacing(8);
+    auto *imp = Theme::iconButton(QStringLiteral("import"), QStringLiteral("Import scripts…"));
+    auto *add = newButton(QStringLiteral("New script"), QStringLiteral("New script"));
+    sl->addWidget(sideHeading(QStringLiteral("Scripts"), nullptr, {imp, add}));
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search scripts"));
     m_search->setClearButtonEnabled(true);
@@ -613,9 +618,6 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_list->setAccessibleName(QStringLiteral("Scripts"));
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     sl->addWidget(m_list, 1);
-    auto *add = new QPushButton(QStringLiteral("New script"));
-    auto *imp = new QPushButton(QStringLiteral("Import…"));
-    for (auto *b : {add, imp}) sl->addWidget(b);
     split->addWidget(side);
 
     auto *right = new QWidget;
@@ -729,7 +731,7 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
 
     connect(add, &QPushButton::clicked, this, &ScriptPage::newMenu);
     connect(eb, &QPushButton::clicked, this, &ScriptPage::newMenu);
-    connect(imp, &QPushButton::clicked, this, [this] { importFiles(); });
+    connect(imp, &QAbstractButton::clicked, this, [this] { importFiles(); });
     connect(m_search, &QLineEdit::textChanged, this, &ScriptPage::refresh);
     connect(clear, &QToolButton::clicked, m_out, &QPlainTextEdit::clear);
     connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *i) {
@@ -996,6 +998,8 @@ DataPage::DataPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     lay->setSpacing(0);
     m_tabs = new QTabBar;
     m_tabs->setObjectName(QStringLiteral("innerTabs"));
+    m_tabs->setProperty("rule", true);
+    m_tabs->setAttribute(Qt::WA_StyledBackground);
     m_tabs->setDrawBase(false);
     m_tabs->setExpanding(false);
     m_tabs->addTab(QStringLiteral("Variables"));

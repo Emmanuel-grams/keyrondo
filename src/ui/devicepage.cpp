@@ -11,6 +11,7 @@
 #include <QPainterPath>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSpan>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include "engine/engine.h"
 #include "ui/access.h"
 #include "ui/bindpage.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 
 static QString msText(double ms) { return ms < 10 ? QStringLiteral("%1 ms").arg(ms, 0, 'f', 1) : ms < 10000 ? QStringLiteral("%1 ms").arg(ms, 0, 'f', 0) : QStringLiteral("%1 s").arg(ms / 1000, 0, 'f', 1); }
@@ -43,13 +45,36 @@ static QTreeWidget *table(const QStringList &cols, int stretch) {
 KeyTimeline::KeyTimeline(QWidget *parent) : QWidget(parent) {
     setMinimumHeight(110);
     setAccessibleName(QStringLiteral("What was pressed in the last seconds"));
+    connect(&m_frames, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+}
+
+void KeyTimeline::changed() {
+    update();
+    if (m_frozen || !isVisible() || m_frames.isActive()) return;
+    if (Access::lessMotion()) {  // no sliding: it moves on twice a second
+        m_frames.setTimerType(Qt::CoarseTimer);
+        m_frames.setInterval(500);
+    } else {
+        Motion::everyFrame(m_frames, this);
+    }
+    m_frames.start();
+}
+
+void KeyTimeline::freeze(qint64 at) {
+    m_frozen = at;
+    if (at) m_frames.stop();
+    changed();
 }
 
 void KeyTimeline::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.fillRect(rect(), Theme::FIELD);
-    const qint64 now = Clock::us(), from = now - m_span;
+    static const QVector<KeyPress> none;
+    // the latest 200 presses are plenty for a few seconds
+    const QVector<KeyPress> &all = m_p ? *m_p : none;
+    const QSpan<const KeyPress> ps(all.constData() + qMax<qsizetype>(0, all.size() - 200), qMin<qsizetype>(all.size(), 200));
+    const qint64 now = m_frozen ? m_frozen : Clock::us(), from = now - m_span;
     const int left = 92, head = 16;
     const double w = width() - left - 10;
     QFont f(QStringLiteral("Segoe UI"));
@@ -67,15 +92,15 @@ void KeyTimeline::paintEvent(QPaintEvent *) {
     // one line per key, the latest ones
     QVector<Keys::Code> keys;
     const int rows = qMax(1, (height() - head - 4) / 18);
-    for (int i = int(m_p.size()) - 1; i >= 0 && keys.size() < rows; --i)
-        if ((!m_p[i].up || m_p[i].up > from) && !keys.contains(m_p[i].code)) keys.append(m_p[i].code);
+    for (int i = int(ps.size()) - 1; i >= 0 && keys.size() < rows; --i)
+        if ((!ps[i].up || ps[i].up > from) && !keys.contains(ps[i].code)) keys.append(ps[i].code);
     std::sort(keys.begin(), keys.end());
     const double h = qMin(26.0, double(height() - head - 4) / qMax<qsizetype>(1, qMax<qsizetype>(keys.size(), 4)));
     for (int k = 0; k < keys.size(); ++k) {
         const double y = head + 2 + k * h;
         p.setPen(Theme::TEXT_DIM);
         p.drawText(QRectF(4, y, left - 12, h), Qt::AlignVCenter | Qt::AlignRight, QFontMetrics(f).elidedText(Keys::name(keys[k]), Qt::ElideRight, left - 14));
-        for (const KeyPress &r : std::as_const(m_p)) {
+        for (const KeyPress &r : ps) {
             if (r.code != keys[k] || (r.up && r.up < from)) continue;
             const bool wheel = Keys::isWheel(r.code);
             const double a = qMax(double(left), x(r.down)), b = qMax(a + 3, wheel ? a + 3 : x(r.up ? r.up : now));
@@ -90,7 +115,7 @@ void KeyTimeline::paintEvent(QPaintEvent *) {
                 p.drawText(bar, Qt::AlignCenter, t);
             } else {
                 double room = width() - 4;  // up to the next one
-                for (const KeyPress &o : std::as_const(m_p))
+                for (const KeyPress &o : ps)
                     if (o.code == r.code && o.down > r.down) {
                         room = qMin(room, x(o.down));
                         break;
@@ -103,6 +128,7 @@ void KeyTimeline::paintEvent(QPaintEvent *) {
         }
     }
     if (keys.isEmpty()) {
+        m_frames.stop();  // nothing moves: nothing to draw again
         p.setPen(Theme::TEXT_DIM);
         p.drawText(rect().adjusted(left, head, 0, 0), Qt::AlignCenter, QStringLiteral("Nothing was pressed in the last %1 seconds").arg(m_span / 1000000));
     }
@@ -143,6 +169,7 @@ KeyCheck::KeyCheck(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     mid->addWidget(m_view, 1);
     l->addLayout(mid);
     m_line = new KeyTimeline;
+    m_line->setSource(&m_stats.presses());
     l->addWidget(m_line);
     m_list = table({QStringLiteral("At"), QStringLiteral("Key"), QStringLiteral("Device"), QStringLiteral("Held"), QStringLiteral("Since the press before"), QStringLiteral("Repeats"), QStringLiteral("Code")}, 2);
     m_list->setAccessibleName(QStringLiteral("Presses, the latest first"));
@@ -168,6 +195,7 @@ KeyCheck::KeyCheck(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     connect(m_go, &QPushButton::clicked, this, [this] { setRunning(!m_running); });
     connect(clear, &QPushButton::clicked, this, [this] {
         m_stats.clear();
+        m_line->changed();
         m_rates.clear();
         m_list->clear();
         m_rows.clear();
@@ -234,6 +262,7 @@ void KeyCheck::setRunning(bool on) {
     m_go->setText(on ? QStringLiteral("Stop the check") : QStringLiteral("Start the check"));
     say();
     m_view->setGrab(on);
+    if (on != was) m_line->freeze(on ? 0 : Clock::us());  // stopped, what was pressed last stays where it was, to be looked at
     if (on && !was) {
         m_start = Clock::us();
         m_escape = 0;
@@ -301,7 +330,10 @@ void KeyCheck::put(const HookEvent &e) {
         if (e.down) m_view->addSeen(e.code);
         if (e.code == Keys::fromName(QStringLiteral("Esc")) && e.index != 2) m_escape = e.down ? e.us : 0;
     }
-    m_new |= m_stats.put(e);
+    if (m_stats.put(e)) {
+        m_new = true;
+        m_line->changed();  // in the next picture, not at the next refresh
+    }
 }
 
 void KeyCheck::refresh() {
@@ -309,12 +341,6 @@ void KeyCheck::refresh() {
     if (m_running && m_escape && now - m_escape > 2000000 && window()->isActiveWindow()) {
         m_escape = 0;
         return setRunning(false);
-    }
-    bool held = false;
-    for (int i = int(m_stats.presses().size()) - 1; i >= 0 && i > m_stats.presses().size() - 60; --i) held |= !m_stats.presses()[i].up;
-    if (isVisible() && (m_running || m_new)) {
-        static int skip = 0;
-        if (m_new || held || !Access::lessMotion() || ++skip % 15 == 0) m_line->setPresses(m_stats.presses().mid(qMax<qsizetype>(0, m_stats.presses().size() - 200)));
     }
     const int only = m_dev->currentData().toInt();
     for (const int id : m_stats.takeDirty()) {
@@ -901,6 +927,8 @@ DevicesPage::DevicesPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c
     l->setSpacing(0);
     m_tabs = new QTabBar;
     m_tabs->setObjectName(QStringLiteral("innerTabs"));
+    m_tabs->setProperty("rule", true);
+    m_tabs->setAttribute(Qt::WA_StyledBackground);
     m_tabs->setDrawBase(false);
     m_tabs->setExpanding(false);
     m_tabs->setAccessibleName(QStringLiteral("Devices"));

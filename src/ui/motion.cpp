@@ -152,6 +152,13 @@ bool on() {
 
 int ms(int usual) { return on() ? qMax(1, usual) : 1; }
 
+void everyFrame(QTimer &t, const QWidget *w) {
+    double hz = 60;
+    if (const QScreen *s = w && w->screen() ? w->screen() : QGuiApplication::primaryScreen()) hz = s->refreshRate();
+    t.setTimerType(Qt::PreciseTimer);
+    t.setInterval(int(1000 / qBound(50.0, hz, 240.0)));  // a little under a picture rather than over: none is missed
+}
+
 void force(int state) {
     forced = state;
     if (!on()) Stage::finishAll();
@@ -661,7 +668,8 @@ private:
             p.drawEllipse(h.center(), rad, rad);
             return false;
         }
-        case Field: {  // the edge lights up and a line grows along the bottom
+        case Field: {  // the edge lights up and a line grows along the bottom, where one types
+            if (auto *c = qobject_cast<QComboBox *>(w); c && !c->isEditable()) return false;  // a list keeps no edge after a click
             if (!s->ready) {
                 s->ready = true;
                 s->focus.set(w->hasFocus());

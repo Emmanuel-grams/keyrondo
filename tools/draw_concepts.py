@@ -123,11 +123,13 @@ class Draw:
         lo, hi, sh = {"a": ("#8a1e00", .75, .5), "g": ("#000", .35, .45), "w": ("#5c5c68", .9, .45)}[role]
         return f' filter="{self.s.bevel(lo, hi, .5, sh, d=.9, sdy=5, sblur=6)}"'
 
-    def svg(self):
+    def svg(self, only=None):
+        """only: the parts to draw, of "tile", "a", "g" and "w"; all of them when None."""
         s, size, u = self.s, self.size, 256 / self.size
+        want = lambda part: only is None or part in only
         b = ""
         tile = None
-        if not self.bare:
+        if not self.bare and want("tile"):
             inset = ({16: 0, 20: 0, 24: 0, 30: 1, 32: 1, 36: 1, 40: 1, 48: 2}[size] * u) if self.small else 12
             tile = tile_path(inset, 52 if self.tiny else 56)
             if self.variant == "icon":
@@ -141,6 +143,8 @@ class Draw:
                 b += f'<path d="{tile}" fill="{s.radial([(0, "#fff", .14), (1, "#fff", 0)], 84, 0, 180)}"/>'
                 rim = [(0, "#fff", .6), (.4, "#fff", .12), (.7, "#fff", .06), (1, "#fff", .3)]
         for role, d, stroke, cap, cut, soften in self.shapes:
+            if not want(role):
+                continue
             paint = self.paint(role, self.box(role))
             mask = ""
             if cut:   # a gap around something that lies on top

@@ -3,6 +3,7 @@
 //   eglive
 #include <QApplication>
 #include <QCheckBox>
+#include <QMap>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -165,8 +166,11 @@ int main(int argc, char **argv) {
     {  // nothing paints while nothing changes: a repaint loop once kept a core busy, on the screen only
         struct Paints : QObject {
             int n = 0;
-            bool eventFilter(QObject *, QEvent *ev) override {
-                if (ev->type() == QEvent::Paint) ++n;
+            QMap<QString, int> who;  // what painted, to say where a loop is
+            bool eventFilter(QObject *o, QEvent *ev) override {
+                if (ev->type() != QEvent::Paint) return false;
+                ++n;
+                ++who[QString::fromLatin1(o->metaObject()->className()) + QLatin1Char(' ') + o->objectName()];
                 return false;
             }
         } paints;
@@ -175,6 +179,9 @@ int main(int argc, char **argv) {
         QTest::qWait(800);
         app.removeEventFilter(&paints);
         qInfo("painted while idle: %d", paints.n);
+        if (paints.n >= 10)
+            for (auto it = paints.who.cbegin(); it != paints.who.cend(); ++it)
+                if (it.value() > 2) qInfo("  %d × %s", it.value(), qPrintable(it.key()));
         CHECK(paints.n < 10);
     }
     Window got;

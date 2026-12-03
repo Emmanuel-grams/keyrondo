@@ -11,6 +11,7 @@
 #include "engine/engine.h"
 #include "ui/assistpages.h"
 #include "ui/keypick.h"
+#include "ui/motion.h"
 #include "ui/padview.h"
 #include "ui/theme.h"
 
@@ -211,7 +212,6 @@ PadBind::PadBind(AssistModel *m, QWidget *parent) : QWidget(parent), m_m(m) {
     m_listenEnd.setSingleShot(true);
     m_listenEnd.setInterval(15000);
     connect(&m_listenEnd, &QTimer::timeout, this, [this] { listen(false); });
-    m_poll.setInterval(30);
     connect(&m_poll, &QTimer::timeout, this, &PadBind::draw);
     if (Engine *e = m_m->ctx()->engine) connect(e, &Engine::panicked, this, [this] { listen(false); });
     refresh();
@@ -352,6 +352,7 @@ void PadBind::setLive(bool on) {
     m_live = on;
     if (on) {
         e->pads().acquire(false);
+        Motion::everyFrame(m_poll, this);  // the sticks move as the hand does
         m_poll.start();
     } else {
         m_poll.stop();

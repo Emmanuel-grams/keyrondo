@@ -2,6 +2,7 @@
 //   egshots <folder for the pictures> <examples.keyrondo>
 #include <QAccessible>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <cmath>
 #include <QDialog>
 #include <QDir>
@@ -31,6 +32,7 @@
 #include "ui/speed.h"
 #include "ui/theme.h"
 #include "engine/assistant.h"
+#include "engine/winutil.h"
 #include "core/pad.h"
 #include "ui/keypick.h"
 #include "ui/padbind.h"
@@ -40,10 +42,15 @@
 #include "ui/timeline.h"
 #include "ui/widgets.h"
 #include <QAction>
+#include <QMenu>
 #include <QMenuBar>
 #include <QTreeWidget>
 #include <QHelpEvent>
+#include <QLineEdit>
+#include <QTabBar>
+#include <QToolButton>
 #include <QToolTip>
+#include <QWindow>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -95,6 +102,19 @@ int main(int argc, char **argv) {
     qputenv("EG_SILENT", "1");  // nothing is said aloud, the loudness stays
     qputenv("EG_NO_XINPUT", "1");
     QApplication app(argc, argv);
+    // A widget shown before it has a parent opens as a window of its own: a white box titled "Keyrondo", if only for a
+    // moment. Real windows say what they are (Qt::Window, Dialog, Popup, Tool, ToolTip); these don't.
+    struct Stray : QObject {
+        QStringList seen;
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (e->type() != QEvent::Show || !o->isWidgetType()) return false;
+            auto *x = static_cast<QWidget *>(o);
+            if (x->isWindow() && x->windowType() == Qt::Widget)
+                seen << QStringLiteral("%1 '%2' %3x%4").arg(QString::fromLatin1(x->metaObject()->className()), x->objectName()).arg(x->width()).arg(x->height());
+            return false;
+        }
+    } stray;
+    app.installEventFilter(&stray);
     const QString dir = QString::fromLocal8Bit(argc > 1 ? argv[1] : ".");
     QDir().mkpath(dir);
     // … or look=light,blue,round,roomy
@@ -274,6 +294,17 @@ int main(int argc, char **argv) {
             CHECK(rows->topLevelItem(4)->text(1).contains(QLatin1String("double press")));  // E, 18 ms after it was let go
         }
         shot("19-devices-keys");
+        // the bars slide along once for each picture of the screen, and stand still once the check has stopped
+        auto *line = dp->keys()->findChild<KeyTimeline *>();
+        CHECK(line);
+        if (line) {
+            const int want = Access::lessMotion() ? 500 : int(1000 / qBound(50.0, line->screen()->refreshRate(), 240.0));
+            if (line->frameMs() != want) ++failures, qWarning("FAILED: the key lanes move every %d ms, not %d", line->frameMs(), want);
+            dp->keys()->setRunning(false);
+            QTest::qWait(30);
+            CHECK(line->frameMs() == 0);
+            dp->keys()->setRunning(true);
+        }
         dp->show(0);
         CHECK(!dp->keys()->running());  // another tab ends it
         shot("20-devices");
@@ -1791,7 +1822,7 @@ int main(int argc, char **argv) {
     {
         Motion::force(1);
         auto settled = [&] {
-            for (int i = 0; i < 300 && Motion::running(); ++i) QTest::qWait(10);
+            for (int i = 0; i < 500 && Motion::running(); ++i) QTest::qWait(10);  // the start takes two seconds
             QTest::qWait(20);
             return Motion::running() == 0 && w.findChildren<Motion::Stage *>().isEmpty();
         };
@@ -1809,11 +1840,28 @@ int main(int argc, char **argv) {
         } else CHECK(false);
         w.setPage(0);
         CHECK(settled());
-        // opening a macro from the list shows nothing else: no window, no message
+        // opening a macro from the list shows nothing else: no window, no message, not even for a moment
         if (auto *tree = mp->findChild<QTreeWidget *>(QStringLiteral("browserTree"))) {
             for (QWidget *x : QApplication::topLevelWidgets())  // what the pictures before left open
                 if (x != &w && x->isVisible()) x->hide();
             QTest::qWait(300);
+            struct Flash : QObject {  // every window that shows, however briefly
+                QWidget *main = nullptr;
+                QStringList seen;
+                bool eventFilter(QObject *o, QEvent *e) override {
+                    if (e->type() != QEvent::Show) return false;
+                    if (auto *x = qobject_cast<QWidget *>(o); x && x->isWindow() && x != main) {
+                        QStringList kids;
+                        for (QObject *k : x->children()) kids << QString::fromLatin1(k->metaObject()->className());
+                        seen << QStringLiteral("%1 '%2' '%3' %4x%5 [%6]").arg(QString::fromLatin1(x->metaObject()->className()), x->objectName(), x->windowTitle()).arg(x->width()).arg(x->height()).arg(kids.mid(0, 6).join(QLatin1Char(',')));
+                    } else if (auto *win = qobject_cast<QWindow *>(o); win && win != main->windowHandle() && !qobject_cast<QWidget *>(o)) {
+                        seen << QStringLiteral("QWindow %1 '%2' %3x%4").arg(QString::fromLatin1(win->metaObject()->className()), win->title()).arg(win->width()).arg(win->height());
+                    }
+                    return false;
+                }
+            } flash;
+            flash.main = &w;
+            qApp->installEventFilter(&flash);
             for (const char *name : {"Rapid fire", "Key combo", "Take a break"}) {
                 const auto found = tree->findItems(QString::fromLatin1(name), Qt::MatchExactly | Qt::MatchRecursive);
                 CHECK(!found.isEmpty());
@@ -1828,6 +1876,8 @@ int main(int argc, char **argv) {
                 CHECK(!w.toast()->isVisible());
                 CHECK(d->macro() && d->macro()->name == QString::fromLatin1(name));
             }
+            qApp->removeEventFilter(&flash);
+            for (const QString &s : std::as_const(flash.seen)) ++failures, qWarning("FAILED: opening a macro showed for a moment: %s", qPrintable(s));
             // resting on a row: nothing on the open macro ("Take a break") or on a short name without a note; the note
             // of another one
             const auto rest = [&](const char *name) {
@@ -1871,11 +1921,51 @@ int main(int argc, char **argv) {
         }
         w.setPage(0);
         CHECK(settled());
-        // the start: the parts come up one after the other, and everything is where it was
+        // the start: Keyrondo's icon comes together and its name appears, then the window opens; everything is where it was
         {
             const QRect central = w.centralWidget()->geometry(), list = mp->list()->geometry();
+            QElapsedTimer clock;
+            clock.start();
             w.intro();
             CHECK(Motion::running() > 0);
+            auto *stage = w.findChild<Motion::Stage *>();
+            CHECK(stage);
+            // pictures along the way, and how long a picture takes to paint (at 60 a second there are 16 ms)
+            const QColor ground = Theme::high() ? Theme::BG : QColor(0, 0, 0);
+            const double u = qMin(w.width() / 1500.0, w.height() / 900.0);
+            double spent = 0, slowest = 0;
+            int frames = 0, shot = 0;
+            const int moments[] = {90, 180, 260, 410, 700, 880, 1300, 1470, 1700, 1880};
+            while (Motion::running() && stage && clock.elapsed() < 4000) {
+                QElapsedTimer one;
+                one.start();
+                const QImage now = stage->grab().toImage();
+                const double took = one.nsecsElapsed() / 1e6;
+                spent += took, slowest = qMax(slowest, took), ++frames;
+                if (shot < int(std::size(moments)) && clock.elapsed() >= moments[shot]) {
+                    now.save(dir + QStringLiteral("/0-welcome-%1.png").arg(moments[shot], 4, 10, QLatin1Char('0')));
+                    if (moments[shot] == 410) {  // the icon is there, above the middle; around it is the dark of the start
+                        const double k = now.devicePixelRatio(), half = 150 * u;
+                        const QRectF icon((w.width() / 2 - half) * k, (w.height() / 2 - 96 * u - half) * k, 2 * half * k, 2 * half * k);
+                        int differ = 0, all = 0;
+                        for (int y = int(icon.top()); y < int(icon.bottom()); y += 2)
+                            for (int x = int(icon.left()); x < int(icon.right()); x += 2) {
+                                const QColor c = now.pixelColor(x, y);
+                                ++all;
+                                differ += qAbs(c.red() - ground.red()) + qAbs(c.green() - ground.green()) + qAbs(c.blue() - ground.blue()) > 60;
+                            }
+                        if (differ * 5 < all) ++failures, qWarning("FAILED: no icon at the start: %d of %d points differ from the ground", differ, all);
+                        const QColor corner = now.pixelColor(4, 4);
+                        if (qAbs(corner.red() - ground.red()) + qAbs(corner.green() - ground.green()) + qAbs(corner.blue() - ground.blue()) > 24)
+                            ++failures, qWarning("FAILED: the start's ground is %s", qPrintable(corner.name()));
+                    }
+                    ++shot;
+                }
+                QTest::qWait(8);
+            }
+            if (frames) qInfo("the start: %d pictures, %.1f ms each on average, the slowest %.1f ms", frames, spent / frames, slowest);
+            if (frames && spent / frames > 16) ++failures, qWarning("FAILED: the start's pictures take %.1f ms each", spent / frames);
+            CHECK(shot >= 6);
             CHECK(settled());
             CHECK(w.centralWidget()->geometry() == central && mp->list()->geometry() == list);
             w.intro();
@@ -1893,6 +1983,105 @@ int main(int argc, char **argv) {
             w.hide();
             w.show();  // brought back from the notification area: it was running all along
             CHECK(Motion::running() == 0);
+        }
+        // Settings can always be seen: a button at the end of the top row, beside the tabs and not over them, on each side
+        {
+            auto *gear = w.findChild<QToolButton *>(QStringLiteral("settingsButton"));
+            auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
+            CHECK(gear && tabs);
+            if (gear && tabs) {
+                for (int page : {0, 6, 12}) {
+                    w.setPage(page);
+                    CHECK(settled());
+                    const QRect g(gear->mapTo(&w, QPoint()), gear->size()), t(tabs->mapTo(&w, QPoint()), tabs->size());
+                    if (!gear->isVisible() || g.left() < t.right() || g.right() > w.width())
+                        ++failures, qWarning("FAILED: the Settings button on page %d is at %d..%d, the tabs end at %d", page, g.left(), g.right(), t.right());
+                }
+                w.setPage(0);
+                CHECK(gear->text().trimmed() == QLatin1String("Settings") && gear->accessibleName() == QLatin1String("Settings"));
+            }
+        }
+        // Start with Windows, in the ☰ menu beside Settings, says what Windows has (only read here: the test changes nothing)
+        {
+            QAction *ww = nullptr;
+            for (QAction *a : w.findChildren<QAction *>())
+                if (a->text() == QLatin1String("Start with Windows")) ww = a;
+            CHECK(ww && ww->isCheckable());
+            if (ww) {
+                for (QMenu *m : w.findChildren<QMenu *>())
+                    if (m->actions().contains(ww)) emit m->aboutToShow();
+                CHECK(ww->isChecked() == Win::startWithWindows());
+            }
+        }
+        // the focus frame: after Tab only, gone with the first click anywhere; a click on a page's tab doesn't bring it.
+        // A click where nothing takes the focus takes it from a field.
+        // With real clicks and keys only: off the screen Windows never puts the window in front, and the focus then
+        // sometimes stays where it was.
+        w.activateWindow();
+        QTest::qWait(300);
+        if (!qEnvironmentVariableIsSet("EG_SHOW") || !w.isActiveWindow()) {
+            qInfo("focus frame: not checked here (EG_SHOW=1 on a desktop of its own does it)");
+        } else {
+            const auto ring = [&] {  // with the setting for a thick frame it's always there: then clicks don't take it away
+                const auto *r = w.findChild<QWidget *>(QStringLiteral("focusRing"));
+                return (r && r->isVisible()) != look.ring;
+            };
+            const auto tabbed = [&] {
+                const auto *r = w.findChild<QWidget *>(QStringLiteral("focusRing"));
+                if (!(r && r->isVisible())) {
+                    const QWidget *f = QApplication::focusWidget();
+                    qInfo("no frame: active %d, focus %s '%s' %s visible %d, frame %s", w.isActiveWindow(), f ? f->metaObject()->className() : "none", f ? qPrintable(f->objectName()) : "",
+                          f ? qPrintable(QStringLiteral("%1,%2 %3x%4").arg(f->mapTo(&w, QPoint()).x()).arg(f->mapTo(&w, QPoint()).y()).arg(f->width()).arg(f->height())) : "", f && f->isVisible(),
+                          r ? qPrintable(QStringLiteral("%1,%2 %3x%4 visible %5").arg(r->x()).arg(r->y()).arg(r->width()).arg(r->height()).arg(r->isVisible())) : "none");
+                }
+                return r && r->isVisible();
+            };
+            auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
+            QLabel *heading = nullptr;  // "Macros", over the list: nothing to click on
+            for (QLabel *l : mp->findChildren<QLabel *>())
+                if (l->text() == QLatin1String("Macros") && l->isVisible()) heading = l;
+            auto *search = mp->findChild<QLineEdit *>();
+            for (QLineEdit *e : mp->findChildren<QLineEdit *>())
+                if (e->placeholderText().startsWith(QLatin1String("Search"))) search = e;
+            CHECK(tabs && heading && search);
+            if (tabs && heading && search) {
+                QTest::mouseClick(mp->list()->viewport(), Qt::LeftButton, {}, QPoint(5, 5));
+                QTest::qWait(100);
+                CHECK(QApplication::focusWidget() == mp->list() && !ring());  // a click shows no frame
+                QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+                QTest::qWait(150);
+                CHECK(tabbed());  // Tab does
+                QTest::mouseClick(heading, Qt::LeftButton);
+                QTest::qWait(150);
+                CHECK(!ring());  // a click on what takes no focus takes the frame away all the same
+                QTest::keyClick(QApplication::focusWidget() ? QApplication::focusWidget() : static_cast<QWidget *>(&w), Qt::Key_Tab);
+                QTest::qWait(150);
+                CHECK(tabbed());
+                const int other = tabs->currentIndex() == 0 ? 1 : 0;
+                QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(other).center());
+                CHECK(settled());
+                QTest::qWait(150);
+                CHECK(tabs->currentIndex() == other && !ring());
+                QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(0).center());  // back, by clicks only: no frame either
+                CHECK(settled());
+                QTest::qWait(150);
+                CHECK(tabs->currentIndex() == 0 && !ring());
+                if (!w.isActiveWindow()) {  // the focus goes to fields of the window in front only
+                    w.activateWindow();
+                    QTest::qWait(300);
+                }
+                if (w.isActiveWindow()) {
+                    QTest::mouseClick(search, Qt::LeftButton);
+                    QTest::qWait(100);
+                    if (QApplication::focusWidget() != search)
+                        qInfo("search: active %s, focus %s, visible %d enabled %d", QApplication::activeWindow() ? QApplication::activeWindow()->metaObject()->className() : "none",
+                              QApplication::focusWidget() ? QApplication::focusWidget()->metaObject()->className() : "none", search->isVisible(), search->isEnabled());
+                    CHECK(QApplication::focusWidget() == search);
+                    QTest::mouseClick(heading, Qt::LeftButton);
+                    QTest::qWait(100);
+                    CHECK(QApplication::focusWidget() != search);  // the search field lets go: its edge goes out
+                }
+            }
         }
         // the timeline goes down and comes up again, to where it was
         auto *panel = mp->findChild<TimelinePanel *>();
@@ -1945,6 +2134,7 @@ int main(int argc, char **argv) {
             form.setDef(&def, r->defaults(def.id));
             CHECK(form.values() == r->defaults(def.id));  // just showing it changes nothing
         }
+    for (const QString &s : std::as_const(stray.seen)) ++failures, qWarning("FAILED: shown before it had a place, as a window of its own: %s", qPrintable(s));
     qInfo("%d actions, %d triggers, %d conditions, %d key functions; %d failures", int(actionDefs().all().size()) - 1, int(triggerDefs().all().size()), int(conditionDefs().all().size()), int(functionDefs().all().size()) - 1, failures);
     return failures ? 1 : 0;
 }

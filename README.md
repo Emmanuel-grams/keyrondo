@@ -110,7 +110,7 @@ needs no administrator. The exe isn't code-signed, so SmartScreen may ask the fi
 | `Ctrl+1` … `Ctrl+7` | Pages |
 | `Ctrl+K` / `Ctrl+U` / `Ctrl+,` | Customise / accessibility / settings |
 
-The first five can be changed in *File › Settings*.
+The first five can be changed in *Settings* (the button at the top right, or *☰ › File › Settings*, `Ctrl+,`).
 
 ## Customise
 
@@ -226,7 +226,7 @@ C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake a
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.0 -Notes "What changed"
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.1 -Notes "What changed"
 ```
 
 The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an

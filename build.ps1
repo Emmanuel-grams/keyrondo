@@ -41,7 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
     # only what is used: pictures (png, jpg, ico, gif) and Windows' own TLS
     Remove-Item "$out\imageformats\qsvg.dll", "$out\tls\qopensslbackend.dll", "$out\Qt6Svg.dll" -ErrorAction SilentlyContinue
-    Copy-Item "$root\assets\*.ico", "$root\assets\keyrondo.png", "$root\assets\examples.keyrondo", "$root\assets\library.json" "$out\assets"
+    Copy-Item "$root\assets\*.ico", "$root\assets\keyrondo.png", "$root\assets\title-*.png", "$root\assets\examples.keyrondo", "$root\assets\library.json" "$out\assets"
     New-Item -ItemType Directory -Force "$out\assets\pads" | Out-Null
     Copy-Item "$root\assets\pads\*" "$out\assets\pads"
     Copy-Item "$root\README.md", "$root\LICENSE" $out

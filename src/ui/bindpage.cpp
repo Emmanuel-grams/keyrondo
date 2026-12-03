@@ -24,6 +24,7 @@
 #include "engine/winutil.h"
 #include "ui/access.h"
 #include "ui/theme.h"
+#include "ui/widgets.h"
 
 // -------------------------------------------------------------------------------------------- KeyboardView
 KeyboardView::KeyboardView(QWidget *parent) : QWidget(parent) {
@@ -266,19 +267,15 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     side->setObjectName(QStringLiteral("browserSide"));
     side->setAttribute(Qt::WA_StyledBackground);
     auto *sl = new QVBoxLayout(side);
-    sl->setContentsMargins(8, 6, 8, 10);
+    sl->setContentsMargins(8, 10, 8, 8);
     sl->setSpacing(8);
-    sl->addWidget(Theme::panelTitle(QStringLiteral("Profiles")));
+    auto *edit = Theme::iconButton(QStringLiteral("window"), QStringLiteral("Linked programs…"));
+    auto *add = newButton(QStringLiteral("New profile"), QStringLiteral("New profile…"));
+    sl->addWidget(sideHeading(QStringLiteral("Profiles"), nullptr, {edit, add}));
     m_profiles = new QListWidget;
     m_profiles->setStyleSheet(QStringLiteral("background: transparent;"));
     m_profiles->setContextMenuPolicy(Qt::CustomContextMenu);
     sl->addWidget(m_profiles, 1);
-    auto *add = new QPushButton(QStringLiteral("New profile…"));
-    auto *edit = new QPushButton(QStringLiteral("Linked programs…"));
-    for (auto *b : {add, edit}) {
-        b->setFocusPolicy(Qt::TabFocus);
-        sl->addWidget(b);
-    }
     split->addWidget(side);
 
     // ---- keyboard
@@ -370,7 +367,7 @@ BindPage::BindPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
         refresh();
         editProfile();
     });
-    connect(edit, &QPushButton::clicked, this, &BindPage::editProfile);
+    connect(edit, &QAbstractButton::clicked, this, &BindPage::editProfile);
     connect(addLayer, &QToolButton::clicked, this, [this] {
         Profile *p = profile();
         if (!p) return;
