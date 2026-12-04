@@ -2254,6 +2254,16 @@ private slots:
         out->counting = false;
     }
     void maxLeavesNothingHeld() {  // stopped at any moment
+        {  // the very first start can take longer than the moments below on a busy PC: not what's tested here
+            Macro &m = add({tap("A")}, PlayMode::Toggle);
+            m.play.max = true;
+            const QString id = m.id;
+            eng->rebuild();
+            eng->startMacro(id, {});
+            QTest::qWait(50);
+            eng->stopAll();
+            for (int i = 0; i < 400 && !eng->runs().isEmpty(); ++i) QTest::qWait(2);
+        }
         for (int round = 0; round < 25; ++round) {
             Macro &m = add({A("key.down", {{"key", "W"}}), tap("A"), A("mouse.down", {{"button", "LButton"}}), tap("B"), A("key.up", {{"key", "W"}}), A("mouse.up", {{"button", "LButton"}})}, PlayMode::Toggle);
             m.play.max = true;
@@ -2270,7 +2280,7 @@ private slots:
                 else down.remove(e.what.mid(1));
             }
             QVERIFY2(down.isEmpty(), qPrintable(QStringList(down.values()).join(QLatin1Char(' '))));
-            QVERIFY(out->ev.size() > 10);
+            QVERIFY2(out->ev.size() > 10, qPrintable(QStringLiteral("round %1: %2 events").arg(round).arg(out->ev.size())));
         }
     }
     void maxThroughput() {

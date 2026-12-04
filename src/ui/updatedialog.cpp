@@ -135,7 +135,8 @@ void UpdateDialog::fit() {
 }
 
 void UpdateDialog::check() {
-    if (m_working || m_up.busy()) return;
+    if (m_working || m_checking || m_up.busy()) return;  // a folder is looked through on another thread: not busy()
+    m_checking = true;
     saveSource();
     m_install->setEnabled(false);
     m_check->setEnabled(false);
@@ -144,8 +145,18 @@ void UpdateDialog::check() {
     m_up.check(m_src->text().trimmed().isEmpty() ? defaultUpdateSource() : m_src->text());
 }
 
+void UpdateDialog::installNow() {
+    if (m_working) return;
+    if (m_info.newer() && m_install->isEnabled()) return install();
+    m_auto = true;
+    check();  // nothing more while a check is under way: that one installs
+}
+
 void UpdateDialog::onChecked(const UpdateInfo &i, const QString &err) {
+    m_checking = false;
     m_check->setEnabled(true);
+    const bool go = m_auto;  // only for this check: a later one is asked for by hand
+    m_auto = false;
     if (!err.isEmpty()) return status(err, Theme::ERROR_.name());
     m_lib->setSetting(QStringLiteral("updateLast"), double(QDateTime::currentSecsSinceEpoch()));
     m_info = i;
@@ -163,10 +174,7 @@ void UpdateDialog::onChecked(const UpdateInfo &i, const QString &err) {
     if (Updater::installedDir().isEmpty()) m_status->setText(m_status->text() + Theme::rich(QStringLiteral("<br><span style='color:DIM'>This is a portable copy: the installer puts Keyrondo in its usual place, and that one starts then.</span>")));
     m_install->setEnabled(true);
     emit found(i);
-    if (m_auto) {
-        m_auto = false;
-        install();
-    }
+    if (go) install();
 }
 
 void UpdateDialog::install() {

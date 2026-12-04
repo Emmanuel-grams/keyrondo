@@ -25,6 +25,9 @@ struct Release {
 // The newest first. Only what someone would notice or want to try; fixes go to the release notes on GitHub.
 const std::vector<Release> &releases() {
     static const std::vector<Release> all = {
+        {"3.3.3",
+         {{"download", "Updates in one click", "When a new version is out, a click on ↑ Update to … at the bottom right downloads it from GitHub and installs it. "
+                                             "So does Update to … in the notification area, and the pop-up that says it's available."}}},
         {"3.3.2",
          {{"window", "A title bar of its own", "The top row is now the window's title bar, so there's more room for your macros. The window moves, snaps and sizes as before, and Settings now comes before Find anything."},
           {"bell", "Notifications in Keyrondo's look", "What a macro's Notification says comes up at the bottom right, in Keyrondo's look. It waits while a game fills the screen, and a click on it opens Keyrondo."},

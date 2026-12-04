@@ -465,7 +465,7 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         updateBadge();
         if (i.newer() && m_tray && !isVisible() && m_lib->setting(QStringLiteral("updateTold")).toString() != i.version) {
             m_lib->setSetting(QStringLiteral("updateTold"), i.version);
-            Notice::post(QStringLiteral("Keyrondo %1 is available").arg(i.version), QStringLiteral("Open Keyrondo to install it."), [this] { bringUp(); });
+            Notice::post(QStringLiteral("Keyrondo %1 is available").arg(i.version), QStringLiteral("Click here to download and install it."), [this] { checkUpdates(true); });
         }
     });
     if (tray) {
@@ -768,7 +768,7 @@ void MainWindow::buildMenus() {
     h->addSeparator();
     act(h, QStringLiteral("Credits…"), {}, [this] { CreditsDialog(this).exec(); });
     act(h, QStringLiteral("About Keyrondo"), {}, about);
-    connect(m_version, &QToolButton::clicked, this, [this] { checkUpdates(); });
+    connect(m_version, &QToolButton::clicked, this, [this] { checkUpdates(!m_update.version.isEmpty()); });  // "↑ Update to …" installs at once
     m_menuBtn->setMenu(m_mainMenu);
     m_menuBarAct->setChecked(uiSettings(m_lib).value(QStringLiteral("menuBar"), false).toBool());
     showMenuBar(m_menuBarAct->isChecked());
@@ -818,12 +818,16 @@ void MainWindow::updateBadge() {
     m_version->setVisible(up || Custom::status(m_lib, QStringLiteral("version")));
     m_version->setText(up ? QStringLiteral("↑ Update to %1").arg(m_update.version) : QStringLiteral("v" EG_VERSION "  ·  Check for updates"));
     m_version->setStyleSheet(up ? QStringLiteral("color: %1; font-weight: 600;").arg(Theme::ACCENT.name()) : QString());
+    const QString tip = up ? QStringLiteral("Downloads Keyrondo %1 and installs it").arg(m_update.version) : QStringLiteral("Updates");
+    m_version->setToolTip(tip);
+    m_version->setAccessibleDescription(tip);
 }
 
 void MainWindow::checkUpdates(bool install) {
     if (m_updateDialog) {
         m_updateDialog->raise();
         m_updateDialog->activateWindow();
+        if (install) m_updateDialog->installNow();
         return;
     }
     UpdateDialog::Hooks h;
@@ -857,6 +861,8 @@ void MainWindow::checkUpdates(bool install) {
     });
     if (install) m_updateDialog->installWhenFound();
     m_updateDialog->show();
+    m_updateDialog->raise();  // from the notification area, while another program is in front
+    m_updateDialog->activateWindow();
 }
 
 void MainWindow::autoCheck() {
@@ -953,7 +959,7 @@ void MainWindow::buildTray() {
         QAction *ww = m_trayMenu->addAction(QStringLiteral("Start with Windows"), this, [] { Win::setStartWithWindows(!Win::startWithWindows()); });
         ww->setCheckable(true);
         ww->setChecked(Win::startWithWindows());
-        if (!m_update.version.isEmpty()) m_trayMenu->addAction(QStringLiteral("Update to %1…").arg(m_update.version), this, [this] { checkUpdates(); });
+        if (!m_update.version.isEmpty()) m_trayMenu->addAction(QStringLiteral("Update to %1").arg(m_update.version), this, [this] { checkUpdates(true); });
         m_trayMenu->addAction(QStringLiteral("Quit"), this, &MainWindow::quit);
     });
     m_trayMenu->addAction(QStringLiteral("Open Keyrondo"));

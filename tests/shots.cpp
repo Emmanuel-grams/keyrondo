@@ -809,6 +809,44 @@ int main(int argc, char **argv) {
         CHECK(!lib.setting(QStringLiteral("updateAuto"), true).toBool());
         ud.close();
         CHECK(!ud.isVisible());
+
+        // one click on "↑ Update to …": the dialog downloads and installs what its check finds, with no second click
+        lib.setSetting(QStringLiteral("updateSource"), rel.path());
+        bool asked1 = false, told1 = false;
+        UpdateDialog one(&lib, {[&] { return asked1 = true; }, [&](bool on) { told1 = !on; }, [] {}, [] { return QStringList(); }}, &w);
+        one.setAttribute(Qt::WA_DontShowOnScreen);
+        one.installWhenFound();
+        one.show();
+        for (int i = 0; i < 300 && !told1; ++i) QTest::qWait(10);
+        auto saysSha = [&] {
+            bool s = false;
+            for (auto *x : one.findChildren<QLabel *>()) s |= x->text().contains(QLatin1String("SHA-256"));
+            return s;
+        };
+        CHECK(asked1 && told1 && saysSha());  // started by itself, and stopped at the checksum
+        // the dialog already open, with what it found: the next click installs at once
+        asked1 = told1 = false;
+        one.installNow();
+        CHECK(asked1);
+        for (int i = 0; i < 300 && !told1; ++i) QTest::qWait(10);
+        CHECK(told1 && saysSha());
+        // a check by hand after that only looks
+        asked1 = false;
+        bool looked = false;
+        QObject::connect(&one, &UpdateDialog::found, &one, [&] { looked = true; });
+        for (auto *pb : one.findChildren<QPushButton *>())
+            if (pb->text() == QLatin1String("Check now")) pb->click();
+        for (int i = 0; i < 300 && !looked; ++i) QTest::qWait(10);
+        QTest::qWait(50);
+        CHECK(looked && !asked1);
+        // a click while a check is under way installs what that check finds
+        asked1 = told1 = false;
+        one.check();
+        one.installNow();
+        for (int i = 0; i < 300 && !told1; ++i) QTest::qWait(10);
+        CHECK(asked1 && told1);
+        one.close();
+        lib.setSetting(QStringLiteral("updateSource"), QString());
     }
 
     // ---- what games can take

@@ -29,6 +29,8 @@ public:
     ~UpdateDialog() override;
     void check();
     void installWhenFound() { m_auto = true; }
+    // One click on "Update to …": downloads and installs what was found, or what the check under way finds.
+    void installNow();
 
 signals:
     void found(const UpdateInfo &info);  // no version: up to date
@@ -61,5 +63,5 @@ private:
     QString m_installer;
     void *m_proc = nullptr;
     QTimer m_poll;
-    bool m_working = false, m_installing = false, m_auto = false;
+    bool m_working = false, m_installing = false, m_auto = false, m_checking = false;
 };

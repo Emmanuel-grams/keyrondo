@@ -153,15 +153,17 @@ The first five can be changed in *Settings* (the button at the top right, or *�
 
 ## Updates
 
-The version at the bottom right, or *Help › Check for updates…*. It turns into *↑ Update to …* when there's a newer one;
-*Download and install* does the rest: the installer runs without questions and Keyrondo comes back, in the notification
-area if it was there. Macros and settings stay. Running macros are stopped, after a question.
+The version at the bottom right, or *Help › Check for updates…*. It turns into *↑ Update to …* when there's a newer one,
+and one click on that does the rest: Keyrondo downloads the installer from the latest release on GitHub, checks it, and
+installs it without questions; then it comes back, in the notification area if it was there. *Update to …* in the
+notification area's menu and a click on the "is available" pop-up do the same. From *Check for updates…* it's the
+*Download and install* button. Macros and settings stay. Running macros are stopped, after a question.
 
 - **Where from**: a GitHub repository (`owner/repo`, with `Keyrondo-Setup-<version>.exe` attached to its latest release), the
   address of a `latest.json`, or a folder that `release.ps1` writes to. The standard one is this
   repository; `-UpdateSource` of `release.ps1` builds another one in.
 - **Checked**: only https, and an installer from the internet whose SHA-256 isn't the published one is thrown away. Nothing
-  is installed without you clicking.
+  is installed without you clicking, and a download can be cancelled.
 - It looks at the start and once a day, quietly, and not while a blocked game runs. *Look for updates by itself* turns that
   off, there or in the settings. A check sends nothing but the request itself.
 - If an antivirus holds the installer back (it isn't code-signed), the window says so and shows you the file.
