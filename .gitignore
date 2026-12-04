@@ -8,8 +8,9 @@ __pycache__/
 models/original/
 # notes from choosing the name
 brand/
-# EG Tessel stays out of the repository: the build reads it from the font project (EG_FONT_DIR in CMakeLists.txt)
+# Fonts stay out, except EG Tessel's, which is under the SIL Open Font License 1.1: the other EG families aren't free to share
 *.ttf
 *.otf
 *.woff
 *.woff2
+!assets/fonts/EGTessel-*.ttf

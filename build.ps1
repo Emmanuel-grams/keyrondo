@@ -45,6 +45,7 @@ try {
     New-Item -ItemType Directory -Force "$out\assets\pads" | Out-Null
     Copy-Item "$root\assets\pads\*" "$out\assets\pads"
     Copy-Item "$root\README.md", "$root\LICENSE" $out
+    Copy-Item "$root\assets\fonts\OFL.txt" $out  # the licence of EG Tessel, which is inside Keyrondo.exe
     New-Item -ItemType Directory -Force "$out\docs" | Out-Null
     Copy-Item "$root\docs\*" "$out\docs" -Exclude "film.*"  # the film is for the page on the internet
     $size = (Get-ChildItem -Recurse $out | Measure-Object Length -Sum).Sum / 1MB

@@ -1,6 +1,7 @@
 #include "ui/credits.h"
 
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QPushButton>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -35,7 +36,16 @@ CreditsDialog::CreditsDialog(QWidget *parent) : QDialog(parent) {
         h += QStringLiteral("<p><a href=\"%1\" style=\"color:%5\">%2</a> by %3<br><span style=\"color:DIM\">%4</span></p>").arg(c.url, c.title.toHtmlEscaped(), c.author.toHtmlEscaped(), c.used, Theme::ACCENT.name());
     h += QStringLiteral("<p>Changed for Keyrondo: turned and scaled, split into buttons, sticks and triggers, letters, logos and pictures left out, some buttons replaced, made smaller, drawn as a grid. The Stadia controller and the plain one are Keyrondo's own.</p>"
                         "<p style=\"color:DIM\">The controllers themselves are designs of Sony, Microsoft, Nintendo and Google. Keyrondo has nothing to do with these companies; names are only there to say which controller is meant.</p>"
-                        "<h3>Qt</h3><p>Keyrondo's windows are made with <a href=\"https://www.qt.io\" style=\"color:%1\">Qt 6</a>, under the LGPL 3.</p>").arg(Theme::ACCENT.name());
+                        "<h3>Qt</h3><p>Keyrondo's windows are made with <a href=\"https://www.qt.io\" style=\"color:%1\">Qt 6</a>, under the LGPL 3.</p>"
+                        "<h3>Typeface</h3><p>Keyrondo is set in EG Tessel, the EG apps' own typeface, free under the <a href=\"https://openfontlicense.org\" style=\"color:%1\">SIL Open Font License 1.1</a>. "
+                        "Its licence follows, and is also in OFL.txt beside Keyrondo.</p>").arg(Theme::ACCENT.name());
+    QFile ofl(QStringLiteral(":/fonts/OFL.txt"));  // the font's licence goes wherever the font goes
+    if (ofl.open(QIODevice::ReadOnly))
+        for (QString p : QString::fromUtf8(ofl.readAll()).remove(QLatin1Char('\r')).split(QStringLiteral("\n\n"), Qt::SkipEmptyParts)) {
+            p = p.trimmed();
+            if (p.startsWith(QLatin1String("---"))) p = p.section(QLatin1Char('\n'), 1).trimmed();  // the rule above the title
+            if (!p.isEmpty()) h += QStringLiteral("<p style=\"color:DIM\">%1</p>").arg(p.replace(QLatin1Char('\n'), QLatin1Char(' ')).toHtmlEscaped());
+        }
     t->setHtml(Theme::rich(h));
     l->addWidget(t, 1);
     auto *b = new QDialogButtonBox(QDialogButtonBox::Close);

@@ -225,6 +225,10 @@ The 3D models of the controllers are from sketchfab.com, under
 Changed: turned and scaled, split into parts, letters, logos and pictures left out, some buttons replaced, made smaller. The
 controllers themselves are designs of Sony, Microsoft, Nintendo and Google, and Keyrondo has nothing to do with them.
 
+The typeface, EG Tessel, is Copyright (c) 2026 EG, with Reserved Font Name "EG Tessel", under the
+[SIL Open Font License 1.1](https://openfontlicense.org) ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt); beside the installed
+program, and under *☰ › Help › Credits*).
+
 ## Building
 
 C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake and Ninja in `D:\EGBuildTools`:
@@ -237,8 +241,10 @@ powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.1 -Notes "What
 The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
 antivirus may ask about it the first time.
 
-Keyrondo is set in EG Tessel, the EG apps' own typeface. It isn't in this repository and isn't free to share: the build reads it from
-`..\EG font family\fonts\EG-Tessel\TTF` (or `-DEG_FONT_DIR=`) and puts it into the program scrambled. Without it, Keyrondo uses Segoe UI.
+Keyrondo is set in EG Tessel, the EG apps' own typeface, under the SIL Open Font License 1.1. The weights it uses are in
+`assets\fonts` with their licence, `OFL.txt`; the build puts them into the program as they are, and the licence beside it. They come
+from the font project, `..\EG font family\fonts\EG-Tessel`: when that has another build of them, CMake says so, and they're copied
+over by hand.
 
 ```
 src/core     keys, expressions, the macro model, what every action is and does
@@ -249,11 +255,11 @@ src/ui       EG Player's theme, pages, editors, accessibility
 tests        engine tests (fake output, nothing is really pressed), egassist (Assistance), UI checks, eglive (a real window in front and real hooks;
              presses only F21 to F24), egauto (Excel, Word, a browser and scripts
              on files of its own) and egfilm, which makes the film
-tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json,
-             fontpack scrambles EG Tessel for the build
+tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json
 ```
 
 ## Licence
 
-[GPL-3.0](LICENSE). Qt is used under the LGPL; the models of the controllers are under CC BY 4.0 (see *Credits*). Keyrondo has nothing
+[GPL-3.0](LICENSE). Qt is used under the LGPL; the models of the controllers are under CC BY 4.0 and the typeface, EG Tessel, under
+the SIL Open Font License 1.1 (see *Credits*). Keyrondo has nothing
 to do with Microsoft, Razer, Sony, Nintendo or the other makers it mentions; their names belong to them.

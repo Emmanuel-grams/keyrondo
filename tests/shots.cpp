@@ -13,6 +13,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBrowser>
+#include <QResource>
+#include <QScrollBar>
+#include <cstring>
 
 #include "auto/check.h"
 #include "auto/recipes.h"
@@ -161,6 +164,13 @@ int main(int argc, char **argv) {
         QFont it(fam);
         it.setItalic(true);
         CHECK(QFontInfo(it).styleName() == QLatin1String("Italic"));
+        for (const char *s : {"Light", "Regular", "Italic", "SemiBold", "Bold"}) {  // as they are, read in place, with their licence
+            const QResource r(QStringLiteral(":/fonts/EGTessel-%1.ttf").arg(QLatin1String(s)));
+            CHECK(r.isValid() && r.compressionAlgorithm() == QResource::NoCompression && r.size() > 100000 && memcmp(r.data(), "\0\1\0\0", 4) == 0);
+            CHECK(QByteArray::fromRawData(reinterpret_cast<const char *>(r.data()), r.size()).contains(QByteArray("O\0p\0e\0n\0 \0F\0o\0n\0t\0 \0L\0i\0c\0e\0n\0s\0e", 33)));
+        }
+        QFile ofl(QStringLiteral(":/fonts/OFL.txt"));
+        CHECK(ofl.open(QIODevice::ReadOnly) && ofl.readAll().contains("Reserved Font Name \"EG Tessel\""));
     }
     Access::install(app, look);
     Theme::apply(app);
@@ -1654,7 +1664,16 @@ int main(int argc, char **argv) {
         audit(&cr, "credits");
         auto *credits = cr.findChild<QTextBrowser *>();
         CHECK(credits && credits->toPlainText().contains(QLatin1String("Harpiart")) && credits->toPlainText().contains(QLatin1String("Attribution 4.0")));
+        CHECK(credits->toPlainText().contains(QLatin1String("Reserved Font Name \"EG Tessel\"")) && credits->toPlainText().contains(QLatin1String("SIL OPEN FONT LICENSE"))
+              && credits->toPlainText().contains(QLatin1String("OTHER DEALINGS IN THE FONT SOFTWARE.")));
         shot("34-credits", &cr);
+        if (credits->find(QStringLiteral("Typeface"))) {  // EG Tessel and the start of its licence
+            QTextCursor c = credits->textCursor();
+            c.clearSelection();
+            credits->setTextCursor(c);
+            credits->verticalScrollBar()->setValue(credits->verticalScrollBar()->value() + credits->cursorRect().top() - 8);
+            shot("34-credits-typeface", &cr);
+        }
         cr.close();
         AccessDialog ad(&gc, &w);
         ad.setAttribute(Qt::WA_DontShowOnScreen);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 3.3.0 LANGUAGES CXX RC)
+project(Keyrondo VERSION 3.3.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,35 +39,31 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/main.cpp")
   file(GLOB UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp src/ui/*.h)
   add_library(egui STATIC ${UI_SOURCES})
   target_link_libraries(egui PUBLIC egcore Qt6::Widgets)
-  # EG Tessel, the EG apps' own typeface, isn't in this repository: it's read from the font project beside it. The weights
-  # Keyrondo uses (static, hinted) go into the program scrambled (src/ui/fontpack.h), never as font files. Without them
-  # Keyrondo uses Segoe UI.
-  get_filename_component(EG_FONT_PROJECT "${CMAKE_SOURCE_DIR}/../EG font family/fonts/EG-Tessel/TTF" ABSOLUTE)
-  set(EG_FONT_DIR "${EG_FONT_PROJECT}" CACHE PATH "Folder with EG Tessel's TTF files")
-  set(EG_FONT_STYLES Light Regular Italic SemiBold Bold)
-  set(EG_FONTS_FOUND TRUE)
-  foreach(style ${EG_FONT_STYLES})
-    if(NOT EXISTS "${EG_FONT_DIR}/EGTessel-${style}.ttf")
-      set(EG_FONTS_FOUND FALSE)
+  # EG Tessel, the EG apps' own typeface, under the SIL Open Font License 1.1 (assets/fonts/OFL.txt). The weights Keyrondo
+  # uses (static, hinted) go into the program as they are, uncompressed so that they're read in place at the start; the
+  # licence goes with them (Credits) and beside the program (build.ps1).
+  set(EG_FONT_FILES)
+  foreach(style Light Regular Italic SemiBold Bold)
+    list(APPEND EG_FONT_FILES EGTessel-${style}.ttf)
+  endforeach()
+  list(APPEND EG_FONT_FILES OFL.txt)
+  # they come from the font project beside this one: say so when it has another build of them
+  get_filename_component(EG_FONT_PROJECT "${CMAKE_SOURCE_DIR}/../EG font family/fonts/EG-Tessel" ABSOLUTE)
+  foreach(f ${EG_FONT_FILES})
+    set(theirs "${EG_FONT_PROJECT}/TTF/${f}")
+    if(f STREQUAL "OFL.txt")
+      set(theirs "${EG_FONT_PROJECT}/${f}")
+    endif()
+    if(EXISTS "${theirs}")
+      file(SHA256 "${theirs}" a)
+      file(SHA256 "${CMAKE_SOURCE_DIR}/assets/fonts/${f}" b)
+      if(NOT a STREQUAL b)
+        message(WARNING "${f} in the font project isn't the one in assets/fonts: copy it over to ship the new one")
+      endif()
     endif()
   endforeach()
-  if(EG_FONTS_FOUND)
-    add_executable(egfontpack tools/fontpack.cpp)
-    set_target_properties(egfontpack PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
-    target_link_options(egfontpack PRIVATE -static)  # runs during the build, before anything is beside it
-    set(EG_FONTS_PACKED)
-    foreach(style ${EG_FONT_STYLES})
-      set(packed "${CMAKE_BINARY_DIR}/fonts/EGTessel-${style}.egf")
-      add_custom_command(OUTPUT "${packed}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/fonts"
-        COMMAND egfontpack "${EG_FONT_DIR}/EGTessel-${style}.ttf" "${packed}"
-        DEPENDS egfontpack "${EG_FONT_DIR}/EGTessel-${style}.ttf" VERBATIM)
-      list(APPEND EG_FONTS_PACKED "${packed}")
-    endforeach()
-    qt_add_resources(egui "fonts" PREFIX "/fonts" BASE "${CMAKE_BINARY_DIR}/fonts" OPTIONS --no-compress FILES ${EG_FONTS_PACKED})
-  else()
-    message(STATUS "EG Tessel isn't in ${EG_FONT_DIR}: Keyrondo will use Segoe UI")
-  endif()
+  list(TRANSFORM EG_FONT_FILES PREPEND assets/fonts/)
+  qt_add_resources(egui "fonts" PREFIX "/fonts" BASE assets/fonts OPTIONS --no-compress FILES ${EG_FONT_FILES})
   # check marks and arrows of the style sheet, at 100 % and 200 % (Freepad's)
   qt_add_resources(egui "uiimages" PREFIX "/ui" BASE src/ui/images FILES
     src/ui/images/check-dark.png src/ui/images/check-dark@2x.png src/ui/images/check-light.png src/ui/images/check-light@2x.png

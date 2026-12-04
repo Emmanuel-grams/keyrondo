@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QRegularExpression>
+#include <QResource>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleHints>
@@ -16,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "ui/fontpack.h"
 #include "ui/motion.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -195,24 +195,24 @@ void setup(bool high, bool easy, const QString &font) {
 }
 
 // ---------------------------------------------------------------- type
-// EG Tessel, the EG apps' own typeface, is built in: the static, hinted weights Keyrondo uses (Light for the name at
-// the start, Regular, Italic, SemiBold, Bold), scrambled (ui/fontpack.h). Loaded once, before the first text; Segoe UI
-// if they can't be had. Windows' own drawing (GDI, the speed test's window) gets Regular and SemiBold, for this program only.
+// EG Tessel, the EG apps' own typeface, is built in, under the SIL Open Font License 1.1 (OFL.txt beside the program, and
+// ☰ › Help › Credits): the static, hinted weights Keyrondo uses (Light for the name at the start, Regular, Italic, SemiBold,
+// Bold). Read in place from the program, once, before the first text; Segoe UI if they can't be loaded. Windows' own
+// drawing (GDI, the speed test's window) gets Regular and SemiBold, for this program only.
 static QString builtIn() {
     static const QString f = [] {
-        static QList<QByteArray> gdi;  // Windows reads the fonts from here while it uses them
+        static QList<QByteArray> kept;  // Qt and Windows read the fonts from here while they use them
         int ok = 0;
         for (const char *s : {"Regular", "Italic", "Light", "SemiBold", "Bold"}) {
-            QFile file(QStringLiteral(":/fonts/EGTessel-%1.egf").arg(QLatin1String(s)));
-            if (!file.open(QIODevice::ReadOnly)) continue;
-            QByteArray data = file.readAll();
-            FontPack::scramble(data.data(), size_t(data.size()));
-            if (QFontDatabase::addApplicationFontFromData(data) < 0) continue;
+            const QResource r(QStringLiteral(":/fonts/EGTessel-%1.ttf").arg(QLatin1String(s)));
+            if (!r.isValid()) continue;
+            kept << (r.compressionAlgorithm() == QResource::NoCompression ? QByteArray::fromRawData(reinterpret_cast<const char *>(r.data()), r.size())
+                                                                           : r.uncompressedData());
+            if (QFontDatabase::addApplicationFontFromData(kept.last()) < 0) continue;
             ++ok;
             if (qstrcmp(s, "Regular") == 0 || qstrcmp(s, "SemiBold") == 0) {
-                gdi << data;
                 DWORD n = 0;
-                AddFontMemResourceEx(const_cast<char *>(gdi.last().constData()), DWORD(gdi.last().size()), nullptr, &n);
+                AddFontMemResourceEx(const_cast<char *>(kept.last().constData()), DWORD(kept.last().size()), nullptr, &n);
             }
         }
         return ok == 5 ? QStringLiteral("EG Tessel") : QStringLiteral("Segoe UI");
