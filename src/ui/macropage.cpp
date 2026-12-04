@@ -24,6 +24,9 @@
 #include <QPainter>
 #include <QCursor>
 #include <QToolTip>
+#include <QTreeWidgetItemIterator>
+#include <QMouseEvent>
+#include <utility>
 #include <QVBoxLayout>
 
 #include "core/defs.h"
@@ -39,7 +42,8 @@
 #include "ui/widgets.h"
 
 namespace {
-enum { IdRole = Qt::UserRole, FolderRole, SectionRole, KeyRole };
+enum { IdRole = Qt::UserRole, FolderRole, SectionRole, KeyRole, RunRole };
+constexpr int PLAY_COL = 2, PLAY_W = 24;  // ▶ on every macro, ■ while it runs: plays it without a trigger
 
 // Where a drop puts the macros: a folder, its macros, the "All" heading, a macro in no folder or the empty space below.
 static bool dropFolder(QTreeWidgetItem *i, QString *folder) {
@@ -54,7 +58,9 @@ static bool dropFolder(QTreeWidgetItem *i, QString *folder) {
 class LibraryDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    std::function<QModelIndex()> hot;  // the cell under the pointer
     void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
+        if (ix.column() == PLAY_COL) return paintPlay(p, o, ix);
         const QString t = ix.column() == 1 ? ix.data().toString() : QString();
         if (t.isEmpty()) return QStyledItemDelegate::paint(p, o, ix);
         const QFont f = Theme::font(Theme::Type::Caption);
@@ -64,7 +70,7 @@ public:
         p->setFont(f);
         if (ix.data(KeyRole).toBool()) {
             const int w = fm.horizontalAdvance(t) + 12, h = fm.height() + 4;
-            const QRectF r(o.rect.right() - 6 - w + 0.5, o.rect.center().y() - h / 2 + 0.5, w, h);
+            const QRectF r(o.rect.right() - 2 - w + 0.5, o.rect.center().y() - h / 2 + 0.5, w, h);  // ▶'s column is the gap
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Theme::high() ? Theme::TEXT : Theme::BORDER);
             p->setBrush(Theme::PANEL_2);
@@ -73,14 +79,36 @@ public:
             p->drawText(r, Qt::AlignCenter, t);
         } else {
             p->setPen(off && !sel ? Theme::TEXT_3 : Theme::TEXT_DIM);
-            p->drawText(QRect(o.rect).adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, t);
+            p->drawText(QRect(o.rect).adjusted(0, 0, -4, 0), Qt::AlignRight | Qt::AlignVCenter, t);
         }
+        p->restore();
+    }
+    // Shown on the row under the pointer, the selected ones and those that run; brighter under the pointer itself.
+    void paintPlay(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &ix) const {
+        const QModelIndex first = ix.siblingAtColumn(0);
+        if (first.data(IdRole).toString().isEmpty()) return;
+        const QModelIndex hi = hot ? hot() : QModelIndex();
+        const bool row = hi.isValid() && hi.row() == ix.row() && hi.parent() == ix.parent(), on = row && hi.column() == PLAY_COL;
+        const bool run = first.data(RunRole).toBool(), sel = o.state & QStyle::State_Selected;
+        if (!row && !sel && !run) return;
+        const int side = qMin(o.rect.height() - 2, 24);
+        const QRectF r(o.rect.center().x() - side / 2.0 + 0.5, o.rect.center().y() - side / 2.0 + 0.5, side - 1, side - 1);
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        if (on) {
+            p->setPen(Theme::high() ? QPen(Theme::TEXT, 1) : QPen(Qt::NoPen));
+            p->setBrush(Theme::hover());
+            p->drawRoundedRect(r, Theme::R_CONTROL, Theme::R_CONTROL);
+        }
+        const QColor c = run ? Theme::PLAYHEAD : on || sel ? Theme::TEXT : Theme::TEXT_DIM;
+        const int px = 12;
+        Theme::icon(run ? QStringLiteral("stop") : QStringLiteral("play"), px, c).paint(p, QRect(int(r.center().x()) - px / 2, int(r.center().y()) - px / 2, px, px));
         p->restore();
     }
     QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
         QSize s = QStyledItemDelegate::sizeHint(o, ix);
         if (ix.column() == 1 && !ix.data().toString().isEmpty())
-            s.setWidth(QFontMetrics(Theme::font(Theme::Type::Caption)).horizontalAdvance(ix.data().toString()) + (ix.data(KeyRole).toBool() ? 24 : 14));
+            s.setWidth(QFontMetrics(Theme::font(Theme::Type::Caption)).horizontalAdvance(ix.data().toString()) + (ix.data(KeyRole).toBool() ? 20 : 10));
         return s;
     }
 };
@@ -89,6 +117,13 @@ class MacroTree : public QTreeWidget {  // drag macros into folders
 public:
     std::function<void(const QStringList &, const QString &)> moved;
     std::function<QString()> open;   // the macro in the editor
+    std::function<void(const QString &)> playStop;  // ▶ or ■ was clicked
+    QModelIndex hot() const { return m_hot.x() < 0 ? QModelIndex() : indexAt(m_hot); }
+    // The macro whose ▶ or ■ is at this place of the viewport, if any.
+    QString playAt(const QPoint &pos) const {
+        const QModelIndex ix = indexAt(pos);
+        return ix.isValid() && ix.column() == PLAY_COL ? ix.siblingAtColumn(0).data(IdRole).toString() : QString();
+    }
     QStringList ids() const {
         QStringList l;
         for (QTreeWidgetItem *i : selectedItems())
@@ -122,11 +157,20 @@ protected:
     // Resting on a macro tells only what its row doesn't: the note, or a name that is cut off. Nothing for the open
     // one, whose name and note are in the editor already, so a click is never followed by a box saying it again.
     bool viewportEvent(QEvent *e) override {
+        if (e->type() == QEvent::Leave) {  // the ▶ of the row that was under the pointer goes
+            m_hot = {-1, -1};
+            viewport()->update();
+        }
         if (e->type() != QEvent::ToolTip) return QTreeWidget::viewportEvent(e);
         auto *he = static_cast<QHelpEvent *>(e);
         QTreeWidgetItem *i = itemAt(he->pos());
         const QString id = i ? i->data(0, IdRole).toString() : QString();
         QString tip;
+        if (!playAt(he->pos()).isEmpty()) {
+            const QRect r = visualRect(indexAt(he->pos()));
+            QToolTip::showText(he->globalPos(), i->data(0, RunRole).toBool() ? QStringLiteral("Stop") : QStringLiteral("Play   ·   in the window you were in before"), viewport(), r);
+            return true;
+        }
         if (i && !(open && id == open())) {
             tip = i->toolTip(0);
             const QRect r = visualItemRect(i);
@@ -140,6 +184,33 @@ protected:
         }
         return true;
     }
+    // ▶ and ■ act like buttons: on letting go over the one pressed, without selecting or dragging anything
+    void mousePressEvent(QMouseEvent *e) override {
+        m_pressed = e->button() == Qt::LeftButton ? playAt(e->position().toPoint()) : QString();
+        if (!m_pressed.isEmpty()) return e->accept();
+        QTreeWidget::mousePressEvent(e);
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if (!playAt(e->position().toPoint()).isEmpty()) {  // a double click is one click: the first one did it
+            m_swallow = true;
+            return e->accept();
+        }
+        QTreeWidget::mouseDoubleClickEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        const QModelIndex was = hot();
+        m_hot = e->position().toPoint();
+        if (hot() != was) viewport()->update();  // the ▶ follows the pointer from row to row
+        if (!m_pressed.isEmpty()) return e->accept();
+        QTreeWidget::mouseMoveEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        const QString id = std::exchange(m_pressed, QString());
+        if (std::exchange(m_swallow, false)) return e->accept();
+        if (id.isEmpty()) return QTreeWidget::mouseReleaseEvent(e);
+        e->accept();
+        if (playAt(e->position().toPoint()) == id && playStop) playStop(id);
+    }
     void dragMoveEvent(QDragMoveEvent *e) override {
         QTreeWidget::dragMoveEvent(e);
         QString f;
@@ -152,6 +223,11 @@ protected:
         e->setDropAction(Qt::IgnoreAction);
         e->accept();
     }
+
+private:
+    QString m_pressed;
+    QPoint m_hot{-1, -1};
+    bool m_swallow = false;
 };
 }  // namespace
 
@@ -197,14 +273,20 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     m_tree = tree;
     m_tree->setObjectName(QStringLiteral("browserTree"));
     m_tree->setProperty("library", true);
-    m_tree->setItemDelegate(new LibraryDelegate(m_tree));
+    auto *rows = new LibraryDelegate(m_tree);
+    rows->hot = [tree] { return tree->hot(); };
+    m_tree->setItemDelegate(rows);
     m_tree->setHeaderHidden(true);
-    m_tree->setColumnCount(2);
+    m_tree->setColumnCount(3);
     m_tree->setIndentation(14);
     emptyHint(m_tree, flows() ? QStringLiteral("No flows to show") : QStringLiteral("No macros to show"));
     m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_tree->header()->setSectionResizeMode(PLAY_COL, QHeaderView::Fixed);
+    m_tree->header()->resizeSection(PLAY_COL, PLAY_W);
+    m_tree->setMouseTracking(true);
+    m_tree->viewport()->setMouseTracking(true);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_tree->setDragEnabled(true);
@@ -212,6 +294,7 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     m_tree->setDragDropMode(QAbstractItemView::DragDrop);
     m_tree->setDropIndicatorShown(true);
     tree->open = [d = m_doc] { return d->id(); };
+    tree->playStop = [this](const QString &id) { playOrStop(id); };
     tree->moved = [this](const QStringList &ids, const QString &folder) {
         for (const QString &id : ids)
             if (Macro *m = lib()->macro(id)) m->folder = folder;
@@ -603,6 +686,8 @@ void MacroPage::refreshTree() {
         i->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         i->setToolTip(0, m.note.simplified());   // a long name shows whole when it's cut off: MacroTree
         i->setData(0, Qt::AccessibleTextRole, m.name + (m.on ? QString() : QStringLiteral(", off")) + (run ? QStringLiteral(", running") : QString()));
+        i->setData(0, RunRole, run);
+        i->setData(PLAY_COL, Qt::AccessibleTextRole, run ? QStringLiteral("Stop") : QStringLiteral("Play"));
         i->setData(1, Qt::AccessibleTextRole, key.isEmpty() ? QStringLiteral("No hotkey") : key);
         return i;
     };
@@ -833,7 +918,9 @@ void MacroPage::treeMenu(const QPoint &p) {
     const QStringList ids = static_cast<MacroTree *>(m_tree)->ids();
     QMenu menu;
     if (i && !i->data(0, IdRole).toString().isEmpty()) {
-        menu.addAction(QStringLiteral("Play"), this, [this] { play(); });
+        const QString id = i->data(0, IdRole).toString();
+        if (i->data(0, RunRole).toBool()) menu.addAction(QStringLiteral("Stop"), this, [this, id] { m_c->engine->stopMacro(id); });
+        else menu.addAction(QStringLiteral("Play"), this, [this, id] { playOrStop(id); });
         menu.addAction(QStringLiteral("Duplicate"), this, &MacroPage::duplicate);
         QMenu *mv = menu.addMenu(QStringLiteral("Move to"));
         auto moveTo = [this, ids](const QString &f) {
@@ -1114,6 +1201,21 @@ void MacroPage::play(int from, int to, bool step) {
         m_run = m_c->engine->startMacro(id, o);
         follow();
     });
+}
+
+// ▶ or ■ in the list: stops it if it runs, or opens it and plays it as Play (F5) does, with no trigger needed.
+void MacroPage::playOrStop(const QString &id) {
+    for (const RunInfo &r : m_c->engine->runs())
+        if (r.macroId == id) return m_c->engine->stopMacro(id);
+    if (id != m_doc->id()) {
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+            if ((*it)->data(0, IdRole).toString() == id) {
+                m_tree->setCurrentItem(*it);  // opens it
+                break;
+            }
+        if (id != m_doc->id()) open(id);
+    }
+    play();
 }
 
 void MacroPage::pause() {

@@ -29,7 +29,8 @@ Keyrondo has three sides, and a switch between them at the top left. The menus a
 
 - **Record** keyboard, mouse and controller triggers, then fix it: in a list, or on a **timeline** where every key is a bar you can drag.
 - **Play** once, a number of times, while a key is held, as a toggle, in press / hold / release parts, or one step per press.
-  Delays don't drift, any macro stops at once, and no key ever stays stuck.
+  Delays don't drift, any macro stops at once, and no key ever stays stuck. Every macro in the list has a ▶ of its own, so you
+  can play one without setting a key for it; it turns into ■ while it runs.
 - **524 ready-made macros** to set to your keys and add: movement, clicking, combos, fighting game motions, survival, strategy, racing and
   flight, chat, streaming, timers, controllers, retro, easier play… [All of them](docs/LIBRARY.md)
 - **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a mouse gesture, a spoken command, a pad or

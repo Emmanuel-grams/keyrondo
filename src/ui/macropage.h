@@ -39,6 +39,7 @@ public:
     void recordNew();
     void recordOptions();
     void play(int from = 0, int to = -1, bool step = false);
+    void playOrStop(const QString &id);
     void pause();
     void stop();
     void stepOnce();

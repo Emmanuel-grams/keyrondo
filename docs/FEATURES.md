@@ -24,6 +24,7 @@ The study behind this list is in [RESEARCH.md](RESEARCH.md). “Checked” says 
 | Feature | Seen in | Checked |
 |---|---|---|
 | List of actions: drag, multi-select, cut / copy / paste, undo, notes, turn off single actions | Synapse, Pulover's | U |
+| **▶ on every macro in the list**: plays it with no trigger, into the window you were in before; ■ while it runs; also on right-click (3.3.4) | asked for | U |
 | **Timeline** with a lane per key: drag bars to move, drag edges to lengthen, Alt moves the rest too | EG Player's editor | U |
 | **Change many delays at once**: set, scale, add, randomise, round, paste a column of numbers | asked for in Synapse | U (not paste) |
 | Random delays (a range) anywhere | asked for in Synapse | T |

@@ -12,6 +12,8 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSignalSpy>
+#include <QHeaderView>
 #include <QTextBrowser>
 #include <QResource>
 #include <QMap>
@@ -85,6 +87,14 @@ struct Quiet : Output {
     void text(const QString &) override {}
     QPoint cursor() override { return {400, 300}; }
 };
+
+// QTest::mouseMove with no button held moves the real pointer (QCursor::setPos): the pointer of whoever runs this. This
+// only tells the widget.
+static void hover(QWidget *w, QPoint pos) {
+    QMouseEvent me(QEvent::MouseMove, pos, w->mapToGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier, QPointingDevice::primaryPointingDevice());
+    QApplication::sendEvent(w, &me);
+    qApp->processEvents();
+}
 
 static int failures = 0;
 // Every text is in the app's type (EG Tessel, unless someone chose another under Accessibility), but icons (Segoe Fluent
@@ -1966,7 +1976,7 @@ int main(int argc, char **argv) {
             QTimer::singleShot(700, [&] {
                 for (QWidget *x : QApplication::topLevelWidgets()) {
                     if (!x->isVisible() || x->screen() != sc || x->geometry() != sc->geometry()) continue;
-                    QTest::mouseMove(x, QPoint(100, 120));
+                    hover(x, QPoint(100, 120));
                     QTest::mousePress(x, Qt::LeftButton, {}, QPoint(100, 120));
                     QTest::mouseMove(x, QPoint(300, 260));
                     QTest::mouseRelease(x, Qt::LeftButton, {}, QPoint(300, 260));
@@ -2051,7 +2061,7 @@ int main(int argc, char **argv) {
                 CHECK(!found.isEmpty());
                 if (found.isEmpty()) return QString();
                 const QPoint at = tree->visualItemRect(found.first()).center();
-                QTest::mouseMove(tree->viewport(), at);
+                hover(tree->viewport(), at);
                 QHelpEvent help(QEvent::ToolTip, at, tree->viewport()->mapToGlobal(at));
                 QApplication::sendEvent(tree->viewport(), &help);
                 QTest::qWait(400);
@@ -2065,6 +2075,97 @@ int main(int argc, char **argv) {
             if (const QString s = rest("Take a break"); !s.isEmpty()) ++failures, qWarning("FAILED: resting on the open macro showed '%s'", qPrintable(s));
             if (const QString s = rest("Keep the window on top"); !s.isEmpty()) ++failures, qWarning("FAILED: resting on a short name showed '%s'", qPrintable(s));
             CHECK(rest("Key combo").startsWith(QStringLiteral("Overlapping keys")));
+
+            // ▶ on each macro plays it with no trigger, ■ stops it. Nothing is pressed (Quiet), and the window that was in
+            // front before isn't brought back: it's the one of whoever runs this
+            const QVariant back = lib.setting(QStringLiteral("testBack")), wait = lib.setting(QStringLiteral("testDelay"));
+            lib.setSetting(QStringLiteral("testBack"), false);
+            lib.setSetting(QStringLiteral("testDelay"), 0.0);
+            const QString before = d->id();
+            Macro pm;
+            pm.id = newId();
+            pm.name = QStringLiteral("Wait a moment");
+            pm.actions = {makeAction(QStringLiteral("delay"), {{"ms", 4000}})};
+            lib.macros.append(pm);
+            lib.touch();
+            QTest::qWait(300);  // the list is built again a moment after a change: rows are new items then
+            CHECK(tree->columnCount() == 3 && tree->header()->sectionSize(2) == 24);
+            auto row = [&](const QString &name) -> QTreeWidgetItem * {
+                const auto f = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
+                return f.isEmpty() ? nullptr : f.first();
+            };
+            auto playSpot = [&](QTreeWidgetItem *i) {
+                const QRect r = tree->visualItemRect(i);
+                return QPoint(tree->header()->sectionViewportPosition(2) + tree->header()->sectionSize(2) / 2, r.center().y());
+            };
+            auto runs = [&](const QString &id) {
+                for (const RunInfo &r : e.runs())
+                    if (r.macroId == id) return true;
+                return false;
+            };
+            QTreeWidgetItem *ri = row(pm.name);
+            CHECK(ri && ri->data(2, Qt::AccessibleTextRole).toString() == QLatin1String("Play"));
+            if (ri) {
+                tree->scrollToItem(ri);
+                const QPoint at = playSpot(ri);
+                hover(tree->viewport(), at);
+                QTest::qWait(50);
+                shot("78-list-play");
+                // the chips keep their place: column 2 is there whether the ▶ shows or not
+                CHECK(tree->header()->sectionViewportPosition(2) + 24 == tree->viewport()->width());
+                ri = row(pm.name);
+                CHECK(ri && tree->columnAt(playSpot(ri).x()) == 2);
+                if (ri) QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, playSpot(ri));
+                for (int i = 0; i < 100 && !runs(pm.id); ++i) QTest::qWait(10);
+                CHECK(runs(pm.id) && d->id() == pm.id);  // opened and playing, with no trigger
+                QTest::qWait(400);                       // the list shows it running
+                ri = row(pm.name);
+                CHECK(ri && ri->data(2, Qt::AccessibleTextRole).toString() == QLatin1String("Stop"));
+                if (ri) {
+                    hover(tree->viewport(), playSpot(ri));
+                    QTest::qWait(50);
+                    shot("78-list-stop");
+                    // ■ of a macro that isn't the open one stops it, and opens nothing
+                    for (const char *other : {"Take a break"})
+                        if (QTreeWidgetItem *o = row(QString::fromLatin1(other))) {
+                            tree->scrollToItem(o);
+                            QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(o).center());
+                            CHECK(settled() && d->macro() && d->macro()->name == QLatin1String(other));
+                        }
+                    CHECK(runs(pm.id));
+                    QTest::qWait(300);
+                    ri = row(pm.name);
+                    if (ri) tree->scrollToItem(ri);
+                    if (ri) QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, playSpot(ri));
+                    for (int i = 0; i < 200 && runs(pm.id); ++i) QTest::qWait(10);
+                    CHECK(!runs(pm.id) && d->macro() && d->macro()->name == QLatin1String("Take a break"));
+                    QTest::qWait(400);
+                    ri = row(pm.name);
+                    CHECK(ri && ri->data(2, Qt::AccessibleTextRole).toString() == QLatin1String("Play"));
+                }
+                // a double click on ▶ is one click (Windows sends press, release, double click, release), and it doesn't
+                // go on to the name as a double click on the row does
+                ri = row(pm.name);
+                if (ri) {
+                    tree->scrollToItem(ri);
+                    QSignalSpy twice(tree, &QTreeWidget::itemDoubleClicked);
+                    const QPoint at = playSpot(ri);
+                    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, at);
+                    QTest::mouseDClick(tree->viewport(), Qt::LeftButton, {}, at);
+                    QTest::mouseRelease(tree->viewport(), Qt::LeftButton, {}, at);
+                    for (int i = 0; i < 100 && !runs(pm.id); ++i) QTest::qWait(10);
+                    QTest::qWait(300);
+                    CHECK(runs(pm.id) && twice.isEmpty());
+                }
+            }
+            e.stopAll();
+            for (int i = 0; i < 200 && !e.runs().isEmpty(); ++i) QTest::qWait(10);
+            lib.macros.removeIf([&](const Macro &x) { return x.id == pm.id; });
+            lib.touch();
+            mp->refreshTree();
+            mp->open(before);
+            lib.setSetting(QStringLiteral("testBack"), back);
+            lib.setSetting(QStringLiteral("testDelay"), wait);
         } else CHECK(false);
         // choosing a ready-made macro: its details change in place, nothing else shows
         w.setPage(QStringLiteral("ready"));

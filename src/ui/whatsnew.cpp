@@ -25,6 +25,8 @@ struct Release {
 // The newest first. Only what someone would notice or want to try; fixes go to the release notes on GitHub.
 const std::vector<Release> &releases() {
     static const std::vector<Release> all = {
+        {"3.3.4",
+         {{"play", "Play any macro from the list", "Every macro in the list has a ▶ when you point at it. It plays the macro in the window you were in before, with no key set for it, and turns into ■ while it runs."}}},
         {"3.3.3",
          {{"download", "Updates in one click", "When a new version is out, a click on ↑ Update to … at the bottom right downloads it from GitHub and installs it. "
                                              "So does Update to … in the notification area, and the pop-up that says it's available."}}},
