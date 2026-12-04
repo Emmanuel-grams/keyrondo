@@ -2,6 +2,7 @@
 #include "core/defs.h"
 
 #include "auto/autodefs.h"
+#include "core/gesture.h"
 
 using namespace P;
 
@@ -33,6 +34,40 @@ static void triggers(Registry &r) {
     add("sequence", "Keys in a row", "Keyboard and mouse", "list", {text("keys", "Keys", "Ctrl+K Ctrl+M").hint("Separated by spaces"), num("ms", "At most between them", 800).sfx("ms").range(50, 10000)}, [](J p, LibP) { return D::str(p, "keys"); });
     add("typed", "Typed text", "Keyboard and mouse", "text", {text("text", "Text", "/go"), check("erase", "Remove what was typed", true), check("inside", "Also inside a word")}, [](J p, LibP) { return D::txt(p, "text"); }, "Runs as soon as you've typed it");
     add("pad", "Controller button", "Keyboard and mouse", "game", {of(PT::Key, "key", "Button", QStringLiteral("PadA")), gesture, ms}, [](J p, LibP) { return D::str(p, "key") + gestureText(p); }, "Also the triggers and the directions of the sticks, on controllers of Xbox, PlayStation, Nintendo and others. Click the field and press the button");
+    add("gesture", "Mouse gesture", "Keyboard and mouse", "gesture",
+        {choice("button", "Hold", {{"RButton", "The right button"}, {"MButton", "The middle button"}, {"XButton1", "Back"}, {"XButton2", "Forward"}}),
+         of(PT::Gesture, "shape", "Draw", QStringLiteral("L D R")).hint("Directions such as ← ↓ → or L D R; slanting ones UL, UR, DL, DR. Or draw it")},
+        [](J p, LibP) {
+            const QString b = p.value("button").toString(QStringLiteral("RButton"));
+            const QString held = b == QLatin1String("MButton") ? QStringLiteral("middle button") : b == QLatin1String("XButton1") ? QStringLiteral("Back button") : b == QLatin1String("XButton2") ? QStringLiteral("Forward button") : QStringLiteral("right button");
+            const QStringList s = Gesture::parse(p.value("shape").toString());
+            return QStringLiteral("%1 with the %2").arg(s.isEmpty() ? QStringLiteral("(no gesture)") : Gesture::arrows(s), held);
+        },
+        "Hold the button and draw a line. A click without a line, or holding still before moving, still works as before. Not while a game hides the pointer");
+    add("midi", "MIDI controller", "Keyboard and mouse", "music",
+        {of(PT::Midi, "learn", "", QJsonValue()),
+         choice("kind", "What", {{"note", "A key or pad (note)"}, {"cc", "A knob, fader or button (control)"}, {"program", "A program change"}}),
+         num("number", "Number", 36).range(0, 127),
+         num("channel", "Channel", 0).range(0, 16).hint("0: any channel"),
+         choice("event", "Run", {{"press", "When it's pressed (and held)"}, {"release", "When it's let go"}}).when("kind=note"),
+         choice("cc", "Run when it", {{"up", "Goes up to the value (and stays)"}, {"down", "Goes down below the value"}, {"any", "Moves at all"}}).when("kind=cc"),
+         num("value", "Value", 64).range(0, 127).when("kind=cc"),
+         text("device", "Only from").hint("Part of the controller's name. Empty: any")},
+        [](J p, LibP) {
+            const QString k = p.value("kind").toString(QStringLiteral("note"));
+            const int n = p.value("number").toVariant().toInt(), ch = p.value("channel").toVariant().toInt();
+            QString s = k == QLatin1String("cc") ? QStringLiteral("control %1").arg(n) : k == QLatin1String("program") ? QStringLiteral("program %1").arg(n) : QStringLiteral("note %1").arg(n);
+            if (k == QLatin1String("note") && p.value("event").toString() == QLatin1String("release")) s += QStringLiteral(" let go");
+            if (k == QLatin1String("cc")) {
+                const QString c = p.value("cc").toString(QStringLiteral("up"));
+                const int v = p.value("value").toVariant().toInt();
+                s += c == QLatin1String("any") ? QStringLiteral(" moves") : c == QLatin1String("down") ? QStringLiteral(" below %1").arg(v) : QStringLiteral(" up to %1").arg(v);
+            }
+            if (ch > 0) s += QStringLiteral(", channel %1").arg(ch);
+            const QString d = p.value("device").toString().trimmed();
+            return d.isEmpty() ? s : QStringLiteral("%1 on %2").arg(s, d);
+        },
+        "Keys, pads, knobs and faders of a MIDI controller, through Windows' own MIDI. Click “Press it on the controller” and press it. A program such as a music program can't use the controller while Keyrondo listens to it");
     add("corner", "Screen corner", "Keyboard and mouse", "cursor", {choice("where", "Corner", {{"tl", "Top left"}, {"tr", "Top right"}, {"bl", "Bottom left"}, {"br", "Bottom right"}}), num("ms", "Stay there for", 150).sfx("ms").range(0, 10000)},
         [](J p, LibP) { return lit(p, "where", "tl") ? QStringLiteral("top left corner") : lit(p, "where", "tr") ? QStringLiteral("top right corner") : lit(p, "where", "bl") ? QStringLiteral("bottom left corner") : QStringLiteral("bottom right corner"); });
 
@@ -59,6 +94,12 @@ static void triggers(Registry &r) {
             return QStringLiteral("%1 is %2").arg(l ? l->deviceName(id) : id, lit(p, "when", "off") ? QStringLiteral("removed") : lit(p, "when", "any") ? QStringLiteral("connected or removed") : QStringLiteral("connected"));
         });
     add("display", "Screens change", "System", "screen", {}, [](J, LibP) { return QStringLiteral("screens change"); });
+    add("voice", "Spoken command", "System", "mic", {lines("say", "Say", "open the map").hint("One a line: any of them starts it. A few words are heard better than one")},
+        [](J p, LibP) {
+            const QStringList l = p.value("say").toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            return l.isEmpty() ? QStringLiteral("a spoken command") : QStringLiteral("“%1”%2").arg(l.first().simplified(), l.size() > 1 ? QStringLiteral(" or %1 more").arg(l.size() - 1) : QString());
+        },
+        "Windows' own speech recognition, on this PC: only these words are listened for, and nothing goes to the internet. The microphone is in use while there is a spoken command; Settings can keep it to while a key is held");
 }
 
 Registry &triggerDefs() {

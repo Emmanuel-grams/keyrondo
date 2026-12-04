@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ui/fontpack.h"
 #include "ui/motion.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -194,9 +195,37 @@ void setup(bool high, bool easy, const QString &font) {
 }
 
 // ---------------------------------------------------------------- type
+// EG Tessel, the EG apps' own typeface, is built in: the static, hinted weights Keyrondo uses (Light for the name at
+// the start, Regular, Italic, SemiBold, Bold), scrambled (ui/fontpack.h). Loaded once, before the first text; Segoe UI
+// if they can't be had. Windows' own drawing (GDI, the speed test's window) gets Regular and SemiBold, for this program only.
+static QString builtIn() {
+    static const QString f = [] {
+        static QList<QByteArray> gdi;  // Windows reads the fonts from here while it uses them
+        int ok = 0;
+        for (const char *s : {"Regular", "Italic", "Light", "SemiBold", "Bold"}) {
+            QFile file(QStringLiteral(":/fonts/EGTessel-%1.egf").arg(QLatin1String(s)));
+            if (!file.open(QIODevice::ReadOnly)) continue;
+            QByteArray data = file.readAll();
+            FontPack::scramble(data.data(), size_t(data.size()));
+            if (QFontDatabase::addApplicationFontFromData(data) < 0) continue;
+            ++ok;
+            if (qstrcmp(s, "Regular") == 0 || qstrcmp(s, "SemiBold") == 0) {
+                gdi << data;
+                DWORD n = 0;
+                AddFontMemResourceEx(const_cast<char *>(gdi.last().constData()), DWORD(gdi.last().size()), nullptr, &n);
+            }
+        }
+        return ok == 5 ? QStringLiteral("EG Tessel") : QStringLiteral("Segoe UI");
+    }();
+    return f;
+}
+
+QString standardFamily() { return builtIn(); }
+QString family() { return g_font.isEmpty() ? builtIn() : g_font; }
+
 QFont font(Type t) {
     QFont f;
-    f.setFamily(g_font.isEmpty() ? QStringLiteral("Segoe UI") : g_font);
+    f.setFamily(family());
     const int px[] = {11, 13, 13, 15, 20, 30};
     f.setPixelSize(px[int(t)]);
     if (t != Type::Caption && t != Type::Body) f.setWeight(QFont::DemiBold);
@@ -235,7 +264,7 @@ static const QHash<QString, char16_t> &glyphs() {
         {"redo", 0xE7A6}, {"edit", 0xE70F}, {"save", 0xE74E}, {"import", 0xE8E5}, {"export", 0xEDE1}, {"fit", 0xE9A6}, {"zoom_in", 0xE8A3}, {"zoom_out", 0xE71F},
         {"grid", 0xE80A}, {"tools", 0xE90F}, {"activity", 0xE9D9}, {"crop", 0xE7A8}, {"region", 0xEF20}, {"more", 0xE712}, {"down", 0xE70D}, {"up", 0xE70E},
         {"step", 0xE893}, {"refresh", 0xE72C}, {"admin", 0xE7EF}, {"pin", 0xE718}, {"breakpoint", 0xE7C8}, {"gears", 0xE9F5}, {"library", 0xE8F1},
-        {"menu", 0xE700}, {"error", 0xEA39}, {"accept", 0xE8FB},
+        {"menu", 0xE700}, {"error", 0xEA39}, {"accept", 0xE8FB}, {"mic", 0xE720}, {"music", 0xE8D6}, {"video", 0xE714}, {"gesture", 0xE7AD}, {"new", 0xE734},
     };
     return g;
 }
@@ -501,6 +530,11 @@ QWidget#topRow { background: @window; border-bottom: 1px solid @line; }
 QToolButton#menuButton { padding: 0; border-radius: 6px; }
 QToolButton#settingsButton { color: @text2; padding: 2px 10px 7px 8px; }  /* its words on the tabs' line */
 QToolButton#settingsButton:hover { color: @text; }
+QToolButton#findButton { padding: 2px 0 7px 0; }
+QListView#palette { background: transparent; border: none; outline: none; }
+QListView#palette::item { min-height: 36px; }
+QLineEdit#paletteField { background: transparent; border: none; border-radius: 0; padding: 4px 2px; }
+QLineEdit#paletteField:focus { border: none; }
 QTabBar#pageTabs { background: transparent; border: none; }
 QFrame#sideSwitch { background: @field; border: 1px solid @line; border-radius: 7px; }
 QPushButton#sideButton { background: transparent; border: none; border-radius: 5px; padding: 4px 12px; color: @text2; font-weight: 600; min-height: 0; }

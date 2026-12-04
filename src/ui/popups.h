@@ -116,7 +116,7 @@ private:
     QWidget *m_fixedRow;
     NumField *m_fixed, *m_count;
     QWidget *m_originRow;
-    class QCheckBox *m_simplify, *m_text, *m_keys, *m_mouse, *m_frames;
+    class QCheckBox *m_simplify, *m_text, *m_names, *m_keys, *m_mouse, *m_frames;
     QListWidget *m_devices;
 };
 

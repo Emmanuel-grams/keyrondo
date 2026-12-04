@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 3.2.1 LANGUAGES CXX RC)
+project(Keyrondo VERSION 3.3.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,10 +23,10 @@ file(GLOB ASSIST_SOURCES CONFIGURE_DEPENDS src/assist/*.cpp src/assist/*.h)
 add_library(egcore STATIC ${AUTO_SOURCES} ${ASSIST_SOURCES}
   src/core/keys.cpp src/core/expr.cpp src/core/model.cpp src/core/model.h src/core/schema.cpp
   src/core/defs.cpp src/core/defs_input.cpp src/core/defs_flow.cpp src/core/defs_desktop.cpp
-  src/core/defs_conditions.cpp src/core/defs_triggers.cpp src/core/device.cpp src/core/device.h src/core/pad.cpp src/core/pad.h src/core/fast.cpp src/core/frames.cpp src/core/frames.h src/core/interchange.cpp src/core/updater.cpp src/core/updater.h
+  src/core/defs_conditions.cpp src/core/defs_triggers.cpp src/core/gesture.cpp src/core/gesture.h src/core/device.cpp src/core/device.h src/core/pad.cpp src/core/pad.h src/core/fast.cpp src/core/frames.cpp src/core/frames.h src/core/interchange.cpp src/core/updater.cpp src/core/updater.h
   src/engine/clock.cpp src/engine/output.cpp src/engine/winutil.cpp src/engine/screen.cpp src/engine/ocr.cpp
-  src/engine/run.cpp src/engine/hook.cpp src/engine/engine.cpp src/engine/engine.h
-  src/engine/speedtest.cpp src/engine/speedtest.h src/engine/gameprobe.cpp src/engine/gametest.cpp src/engine/gametest.h src/engine/framewatch.cpp src/engine/framewatch.h src/engine/presenttrace.cpp src/engine/presenttrace.h src/engine/frametap.h src/engine/takeover.cpp src/engine/takeover.h src/engine/devices.cpp src/engine/devices.h src/engine/padreader.cpp src/engine/padreader.h src/engine/keystats.cpp src/engine/keystats.h src/engine/monitors.cpp src/engine/monitors.h src/engine/recorder.cpp src/engine/recorder.h src/engine/assistant.cpp src/engine/assistant.h src/engine/assistlive.h src/engine/compat.cpp src/engine/compat.h)
+  src/engine/run.cpp src/engine/hook.cpp src/engine/midi.cpp src/engine/midi.h src/engine/engine.cpp src/engine/engine.h
+  src/engine/speedtest.cpp src/engine/speedtest.h src/engine/gameprobe.cpp src/engine/gametest.cpp src/engine/gametest.h src/engine/framewatch.cpp src/engine/framewatch.h src/engine/presenttrace.cpp src/engine/presenttrace.h src/engine/frametap.h src/engine/takeover.cpp src/engine/takeover.h src/engine/devices.cpp src/engine/devices.h src/engine/padreader.cpp src/engine/padreader.h src/engine/keystats.cpp src/engine/keystats.h src/engine/monitors.cpp src/engine/monitors.h src/engine/recorder.cpp src/engine/recorder.h src/engine/assistant.cpp src/engine/assistant.h src/engine/assistlive.h src/engine/compat.cpp src/engine/compat.h src/engine/voice.cpp src/engine/voice.h)
 target_include_directories(egcore PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(egcore PUBLIC UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00 _USE_MATH_DEFINES QT_NO_CAST_TO_ASCII)
 target_link_libraries(egcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network
@@ -39,6 +39,35 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/main.cpp")
   file(GLOB UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp src/ui/*.h)
   add_library(egui STATIC ${UI_SOURCES})
   target_link_libraries(egui PUBLIC egcore Qt6::Widgets)
+  # EG Tessel, the EG apps' own typeface, isn't in this repository: it's read from the font project beside it. The weights
+  # Keyrondo uses (static, hinted) go into the program scrambled (src/ui/fontpack.h), never as font files. Without them
+  # Keyrondo uses Segoe UI.
+  get_filename_component(EG_FONT_PROJECT "${CMAKE_SOURCE_DIR}/../EG font family/fonts/EG-Tessel/TTF" ABSOLUTE)
+  set(EG_FONT_DIR "${EG_FONT_PROJECT}" CACHE PATH "Folder with EG Tessel's TTF files")
+  set(EG_FONT_STYLES Light Regular Italic SemiBold Bold)
+  set(EG_FONTS_FOUND TRUE)
+  foreach(style ${EG_FONT_STYLES})
+    if(NOT EXISTS "${EG_FONT_DIR}/EGTessel-${style}.ttf")
+      set(EG_FONTS_FOUND FALSE)
+    endif()
+  endforeach()
+  if(EG_FONTS_FOUND)
+    add_executable(egfontpack tools/fontpack.cpp)
+    set_target_properties(egfontpack PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_link_options(egfontpack PRIVATE -static)  # runs during the build, before anything is beside it
+    set(EG_FONTS_PACKED)
+    foreach(style ${EG_FONT_STYLES})
+      set(packed "${CMAKE_BINARY_DIR}/fonts/EGTessel-${style}.egf")
+      add_custom_command(OUTPUT "${packed}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/fonts"
+        COMMAND egfontpack "${EG_FONT_DIR}/EGTessel-${style}.ttf" "${packed}"
+        DEPENDS egfontpack "${EG_FONT_DIR}/EGTessel-${style}.ttf" VERBATIM)
+      list(APPEND EG_FONTS_PACKED "${packed}")
+    endforeach()
+    qt_add_resources(egui "fonts" PREFIX "/fonts" BASE "${CMAKE_BINARY_DIR}/fonts" OPTIONS --no-compress FILES ${EG_FONTS_PACKED})
+  else()
+    message(STATUS "EG Tessel isn't in ${EG_FONT_DIR}: Keyrondo will use Segoe UI")
+  endif()
   # check marks and arrows of the style sheet, at 100 % and 200 % (Freepad's)
   qt_add_resources(egui "uiimages" PREFIX "/ui" BASE src/ui/images FILES
     src/ui/images/check-dark.png src/ui/images/check-dark@2x.png src/ui/images/check-light.png src/ui/images/check-light@2x.png

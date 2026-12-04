@@ -51,6 +51,8 @@ inline constexpr int R_CONTROL = 6, R_CARD = 10, R_FLOAT = 12, R_ROW = 5, H_CONT
 // The type scale: Segoe UI 11, 13, 13 semibold, 15, 20 and 30 semibold.
 enum class Type { Caption, Body, Strong, Subtitle, Title, Display };
 QFont font(Type t);
+QString family();                            // the app's font: the one chosen under Accessibility, else EG Tessel (built in)
+QString standardFamily();                    // EG Tessel; Segoe UI if it couldn't be loaded
 void type(QWidget *w, Type t);               // a label or a button in that size, by the style sheet
 QLabel *label(const QString &text, Type t, bool dim = false);
 

@@ -6,10 +6,11 @@
 #include "core/schema.h"
 #include "engine/engine.h"
 #include "engine/winutil.h"
+#include "auto/uia.h"
 
 QJsonObject RecordOptions::toJson() const {
     return {{"delays", int(delays)}, {"fixedMs", fixedMs}, {"moves", int(moves)}, {"window", window}, {"simplify", simplify},
-            {"text", text}, {"frames", frames}, {"keyboard", keyboard}, {"mouse", mouse}, {"countdown", countdown}, {"devices", QJsonArray::fromStringList(devices)}};
+            {"text", text}, {"names", names}, {"frames", frames}, {"keyboard", keyboard}, {"mouse", mouse}, {"countdown", countdown}, {"devices", QJsonArray::fromStringList(devices)}};
 }
 
 RecordOptions RecordOptions::fromJson(const QJsonObject &o) {
@@ -21,6 +22,7 @@ RecordOptions RecordOptions::fromJson(const QJsonObject &o) {
     r.window = o.value("window").toBool();
     r.simplify = o.value("simplify").toBool(true);
     r.text = o.value("text").toBool();
+    r.names = o.value("names").toBool();
     r.frames = o.value("frames").toBool();
     r.keyboard = o.value("keyboard").toBool(true);
     r.mouse = o.value("mouse").toBool(true);
@@ -29,7 +31,25 @@ RecordOptions RecordOptions::fromJson(const QJsonObject &o) {
     return r;
 }
 
-Recorder::Recorder(Engine *e) : QObject(e), m_e(e) {}
+Recorder::Recorder(Engine *e) : QObject(e), m_e(e) {
+    m_names.setMaxThreadCount(1);
+    m_names.setExpiryTimeout(5000);
+}
+
+// What a click lands on, if it's something with a name that can be found again; else nothing.
+static QJsonObject clicked(QPoint p) {
+    Uia::Info i;
+    quintptr w = 0;
+    if (!Uia::at(p, &i, &w) || !w || !i.enabled || (!i.rect.isEmpty() && !i.rect.contains(p))) return {};
+    if (Win::info(Win::Hwnd(w)).pid == quint32(QCoreApplication::applicationPid())) return {};
+    // where in it doesn't matter: a document, a picture or a pane is clicked by position
+    static const QStringList kinds = {QStringLiteral("Button"), QStringLiteral("SplitButton"), QStringLiteral("Link"), QStringLiteral("CheckBox"), QStringLiteral("RadioButton"), QStringLiteral("MenuItem"),
+                                      QStringLiteral("ListItem"), QStringLiteral("Tab"), QStringLiteral("TreeItem"), QStringLiteral("ComboBox"), QStringLiteral("Edit"), QStringLiteral("DataItem"), QStringLiteral("HeaderItem"), QStringLiteral("Text")};
+    if (!kinds.contains(i.type)) return {};
+    const Uia::Named n = Uia::nameFor(i, w);
+    if (!n.ok() || n.win.isEmpty()) return {};
+    return {{"win", n.win}, {"name", n.name}, {"type", n.type}, {"id", n.id}};
+}
 
 void Recorder::start(const RecordOptions &o) {
     if (m_active) return;
@@ -71,6 +91,16 @@ void Recorder::take(const HookEvent &e) {
     if (mouse && m_o.window && e.type != HookEvent::Raw) r.origin = Win::info(Win::active()).rect.topLeft();
     QMutexLocker l(&m_lock);
     m_events.append(r);
+    if (m_o.names && e.type == HookEvent::Key && e.down && e.code == Keys::mouse(Keys::LButton)) {
+        // UI Automation asks the program, which can take a moment: not on this thread
+        const int index = int(m_events.size()) - 1, gen = m_gen;
+        const QPoint p(e.x, e.y);
+        m_names.start([this, index, gen, p] {
+            const QJsonObject el = clicked(p);
+            QMutexLocker l(&m_lock);
+            if (gen == m_gen && index < m_events.size()) m_events[index].el = el;
+        });
+    }
 }
 
 Actions Recorder::stop() {
@@ -78,7 +108,9 @@ Actions Recorder::stop() {
     disconnect(m_conn);
     m_e->hook().setRecording(false, false, false);
     m_active = false;
+    m_names.waitForDone(2500);  // the last clicks' names; one that takes longer stays a click by position
     QMutexLocker l(&m_lock);
+    ++m_gen;
     const Actions a = build(m_events, m_o);
     m_events.clear();
     l.unlock();
@@ -135,6 +167,7 @@ struct Step {
     QString text;
     QPoint pos;
     quint8 mods = 0;
+    QJsonObject el;  // what was clicked, by name
 };
 }  // namespace
 
@@ -221,6 +254,7 @@ Actions Recorder::build(const QVector<Recorded> &events, const RecordOptions &o)
             Step &s = add(e.us, e.us, Action(e.down ? QStringLiteral("mouse.down") : QStringLiteral("mouse.up"), {{"button", buttonOf(e.code)}}));
             s.code = e.code;
             s.pos = pos;
+            if (e.down) s.el = events[i].el;
             continue;
         }
         if (!e.down && !open.remove(e.code)) continue;  // it was already down when recording began
@@ -304,6 +338,12 @@ Actions Recorder::build(const QVector<Recorded> &events, const RecordOptions &o)
             }
         }
     }
+    // ---- a click on a button or link: by its name, so that it's found wherever it is then
+    if (o.names)
+        for (Step &s : steps) {
+            if (s.a.type != QLatin1String("mouse.click") || s.el.isEmpty() || s.a.p.value("button").toString() != buttonOf(Keys::mouse(Keys::LButton)) || s.a.p.value("times").toInt(1) > 1) continue;
+            s.a = makeAction(QStringLiteral("ui.click"), {{"win", s.el.value("win")}, {"name", s.el.value("name")}, {"type", s.el.value("type")}, {"id", s.el.value("id")}, {"how", QStringLiteral("click")}, {"timeout", 5}});
+        }
     // ---- typing → text
     if (o.text) {
         QVector<Step> out;

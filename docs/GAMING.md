@@ -15,6 +15,17 @@ Back to the [overview](../README.md) · [the Automation side](AUTOMATION.md) · 
 
 The *Examples* folder has twelve macros to look at. Their triggers are off until you turn them on.
 
+Besides keys and buttons, a macro can start with a **mouse gesture** (hold the right button and draw, say, ↓ →), a **spoken
+command** (Windows' own speech recognition, on this PC) or a pad, key, knob or fader of a **MIDI controller** (press it once to
+learn it).
+
+## Macros from other programs
+
+*☰ › File › Import* (`Ctrl+O`) reads Razer Synapse exports (`.xml`), Corsair iCUE profiles (`.cueprofile`) and TinyTask recordings
+(`.rec`); *Import from Logitech G HUB* takes G HUB's macros from where G HUB keeps them. Steps Keyrondo has no equivalent for are
+counted and left out. These formats are other companies' own and aren't documented: the importers were written from what others
+found out about them, and haven't been tried with real files yet. A file that doesn't come over right is worth reporting.
+
 ## Ready-made macros
 
 ![Ready-made macros](ready.png)
@@ -36,6 +47,7 @@ They were remade from what people share for AutoHotkey, Razer Synapse, Logitech 
 | `Ctrl+Alt+Pause` | Hotkeys, bindings and snippets off / on |
 | `Ctrl+Alt+F9` | Record: start and stop |
 | `Ctrl+Alt+Space` | Run a macro by typing its name |
+| `Ctrl+Shift+P`, `F1` | Find anything: commands, pages, tools, macros and flows |
 | `Ctrl+Alt+F8` | Scan the game in front for its speed |
 | `F5` / `Shift+F5` / `F6` / `F10` | Play / stop / pause / one action |
 | `F9`, or click a line number | Breakpoint |

@@ -32,7 +32,10 @@ Keyrondo has three sides, and a switch between them at the top left. The menus a
   Delays don't drift, any macro stops at once, and no key ever stays stuck.
 - **524 ready-made macros** to set to your keys and add: movement, clicking, combos, fighting game motions, survival, strategy, racing and
   flight, chat, streaming, timers, controllers, retro, easier play… [All of them](docs/LIBRARY.md)
-- **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a time, a program, a picture on the screen…
+- **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a mouse gesture, a spoken command, a pad or
+  knob of a MIDI controller, a time, a program, a picture on the screen…
+- **Bring your macros over** from Razer Synapse, Logitech G HUB, Corsair iCUE and TinyTask.
+- **Find anything** with `Ctrl+Shift+P` or `F1`: every command, page, tool, macro and flow by typing a few letters.
 - **Frames**: time a macro in a game's frames, also on the pictures the game really draws.
 - **Maximum speed**, with the cap for your PC and for each game found by itself.
 - **Bindings**: change what any key does, per program, with layers, turbo and tap / hold.
@@ -51,7 +54,9 @@ More: [docs/GAMING.md](docs/GAMING.md)
 
 ![A flow](docs/flows.png)
 
-- **Flows across programs**: Excel, Word, PowerPoint, Outlook, web pages, the windows of other programs, PDFs, files, databases, mail servers.
+- **Flows across programs**: Excel, Word, PowerPoint, Outlook, web pages, the windows of other programs, PDFs, files, databases, mail servers
+  (Gmail, Yahoo, iCloud and others, without Outlook).
+- **Record clicks by name**: a click on a button or a link is kept as that button, so the flow finds it wherever it is.
 - **723 recipes**: whole jobs across programs, such as invoices from a list, matching the bank with the books or checking supplier
   invoices, with sample files to try them on; and hundreds of small ones for the open workbook, document or presentation, texts, files,
   PDFs, the PC, meetings, programming and creative programs. [All of them](docs/LIBRARY.md)
@@ -232,6 +237,9 @@ powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.1 -Notes "What
 The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
 antivirus may ask about it the first time.
 
+Keyrondo is set in EG Tessel, the EG apps' own typeface. It isn't in this repository and isn't free to share: the build reads it from
+`..\EG font family\fonts\EG-Tessel\TTF` (or `-DEG_FONT_DIR=`) and puts it into the program scrambled. Without it, Keyrondo uses Segoe UI.
+
 ```
 src/core     keys, expressions, the macro model, what every action is and does
 src/engine   hooks, sending input, timing, the interpreter, triggers, screen, windows
@@ -241,7 +249,8 @@ src/ui       EG Player's theme, pages, editors, accessibility
 tests        engine tests (fake output, nothing is really pressed), egassist (Assistance), UI checks, eglive (a real window in front and real hooks;
              presses only F21 to F24), egauto (Excel, Word, a browser and scripts
              on files of its own) and egfilm, which makes the film
-tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json
+tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json,
+             fontpack scrambles EG Tessel for the build
 ```
 
 ## Licence

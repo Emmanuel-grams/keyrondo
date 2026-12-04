@@ -18,11 +18,14 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <atomic>
+#include <thread>
 
 #include "auto/cdp.h"
 #include "auto/check.h"
 #include "auto/com.h"
 #include "auto/exprlib.h"
+#include "auto/imap.h"
 #include "auto/pdf.h"
 #include "auto/recipes.h"
 #include "auto/samples.h"
@@ -32,6 +35,7 @@
 #include "auto/table.h"
 #include "auto/uia.h"
 #include "auto/webhook.h"
+#include "engine/recorder.h"
 #include "core/defs.h"
 #include "engine/engine.h"
 #include "engine/monitors.h"
@@ -51,6 +55,167 @@ public:
             r->reply = say.value(r->what.value("kind").toString());
             r->done.set();
         }, Qt::QueuedConnection);
+    }
+};
+
+// A mail server (IMAP) that keeps a few mails in memory, on this PC only.
+class FakeImap : public QObject {
+public:
+    struct M {
+        quint32 uid = 0;
+        QByteArray box = "INBOX";
+        QByteArrayList flags;
+        QByteArray envelope, structure;
+        QHash<QByteArray, QByteArray> sections;
+    };
+    QTcpServer sv;
+    QVector<M> mails;
+    QByteArrayList said;
+    QByteArray user = "ann@x.org", pass = "pässword 9";
+    quint32 nextUid = 104;
+    struct State {
+        QByteArray in, cmd, box;
+        qint64 lit = -1;
+    };
+    FakeImap() {
+        sv.listen(QHostAddress::LocalHost);
+        connect(&sv, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *s = sv.nextPendingConnection();
+            auto st = std::make_shared<State>();
+            s->write("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR UIDPLUS MOVE] fake ready\r\n");
+            connect(s, &QTcpSocket::readyRead, s, [this, s, st] {
+                st->in += s->readAll();
+                serve(s, *st);
+            });
+            connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+        });
+        M a;
+        a.uid = 101;
+        a.envelope = R"(("Thu, 03 Dec 2026 09:15:00 +0100" "=?UTF-8?B?w5xiZXIgdW5z?=" (("Ann Example" NIL "ann" "x.org")) (("Ann Example" NIL "ann" "x.org")) NIL (("Me" NIL "me" "here.org")) NIL NIL NIL "<1@x.org>"))";
+        a.structure = R"((("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "QUOTED-PRINTABLE" 20 2 NIL NIL NIL NIL)("IMAGE" "PNG" ("NAME" "logo.png") "<logo@x>" NIL "BASE64" 8 NIL ("INLINE" ("FILENAME" "logo.png")) NIL NIL)("APPLICATION" "PDF" ("NAME" "invoice.pdf") NIL NIL "BASE64" 12 NIL ("ATTACHMENT" ("FILENAME" "invoice.pdf")) NIL NIL) "MIXED" ("BOUNDARY" "b1") NIL NIL NIL))";
+        a.sections = {{"1", "Gr=C3=BC=C3=9Fe\r\nAnn"}, {"3", QByteArray("%PDF-fake").toBase64()}};
+        M b;
+        b.uid = 102;
+        b.flags = {"\\Seen"};
+        b.envelope = R"(("Thu, 03 Dec 2026 10:00:00 +0100" "Lunch" ((NIL NIL "bob" "y.org")) NIL NIL ((NIL NIL "me" "here.org")) NIL NIL NIL "<2@y.org>"))";
+        b.structure = R"(("TEXT" "HTML" ("CHARSET" "ISO-8859-1") NIL NIL "8BIT" 30 1 NIL NIL NIL NIL))";
+        b.sections = {{"1", "<style>p{color:red}</style><p>Caf\xe9 at <b>12</b><br>ok</p>"}};
+        M c;
+        c.uid = 103;
+        c.envelope = R"(("Thu, 03 Dec 2026 11:00:00 +0100" "Order 5" (("=?ISO-8859-1?Q?C=E9?=" NIL "c" "z.org")) NIL NIL ((NIL NIL "me" "here.org")) NIL NIL NIL "<3@z.org>"))";
+        c.structure = R"(("TEXT" "PLAIN" ("CHARSET" "us-ascii") NIL NIL "BASE64" 20 1 NIL NIL NIL NIL))";
+        c.sections = {{"1", QByteArray("Order number 5").toBase64()}};
+        mails = {a, b, c};
+    }
+    M *find(quint32 uid) {
+        for (M &m : mails)
+            if (m.uid == uid) return &m;
+        return nullptr;
+    }
+    static QByteArray quoted(const QByteArray &cmd, qsizetype from) {  // "x" after `from`, or the rest
+        const qsizetype a = cmd.indexOf('"', from), b = a < 0 ? -1 : cmd.indexOf('"', a + 1);
+        return a < 0 ? cmd.mid(from).trimmed() : cmd.mid(a + 1, b - a - 1);
+    }
+    void serve(QTcpSocket *s, State &st) {
+        for (;;) {
+            if (st.lit >= 0) {
+                if (st.in.size() < st.lit) return;
+                st.cmd += st.in.left(st.lit);
+                st.in.remove(0, st.lit);
+                st.lit = -1;
+                continue;
+            }
+            const qsizetype n = st.in.indexOf("\r\n");
+            if (n < 0) return;
+            const QByteArray line = st.in.left(n);
+            st.in.remove(0, n + 2);
+            st.cmd += line;
+            if (line.endsWith('}')) {
+                const qsizetype o = line.lastIndexOf('{');
+                st.lit = line.mid(o + 1, line.size() - o - 2).toLongLong();
+                s->write("+ go on\r\n");
+                continue;
+            }
+            const QByteArray cmd = st.cmd;
+            st.cmd.clear();
+            handle(s, st, cmd);
+        }
+    }
+    void handle(QTcpSocket *s, State &st, const QByteArray &cmd) {
+        const QByteArray tag = cmd.left(cmd.indexOf(' ')), rest = cmd.mid(tag.size() + 1), up = rest.toUpper();
+        said << rest;
+        const auto ok = [&](const QByteArray &x = "done") { s->write(tag + " OK " + x + "\r\n"); };
+        if (up.startsWith("CAPABILITY")) {
+            s->write("* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR UIDPLUS MOVE\r\n");
+            ok();
+        } else if (up.startsWith("AUTHENTICATE PLAIN ")) {
+            if (QByteArray::fromBase64(rest.mid(19)) == '\0' + user + '\0' + pass) ok();
+            else s->write(tag + " NO [AUTHENTICATIONFAILED] Invalid credentials\r\n");
+        } else if (up.startsWith("LIST")) {
+            s->write("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Archive\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"Gel&APY-scht\"\r\n* LIST (\\HasNoChildren \\Sent) \"/\" \"Sent\"\r\n");
+            ok();
+        } else if (up.startsWith("SELECT ") || up.startsWith("EXAMINE ")) {
+            st.box = quoted(rest, 6);
+            int n = 0;
+            for (const M &m : std::as_const(mails)) n += m.box == st.box;
+            s->write("* " + QByteArray::number(n) + " EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT " + QByteArray::number(nextUid) + "] ok\r\n");
+            ok(up.startsWith("SELECT") ? "[READ-WRITE] done" : "[READ-ONLY] done");
+        } else if (up.startsWith("UID SEARCH")) {
+            quint32 from = 0;
+            const qsizetype u = up.indexOf(" UID ");
+            if (u >= 0) from = up.mid(u + 5).split(':').first().toUInt();
+            QByteArray out = "* SEARCH";
+            quint32 last = 0;
+            bool any = false;
+            for (const M &m : std::as_const(mails)) {
+                if (m.box != st.box) continue;
+                last = qMax(last, m.uid);
+                if (up.contains(" UNSEEN") && m.flags.contains("\\Seen")) continue;
+                if (m.uid < from) continue;
+                out += ' ' + QByteArray::number(m.uid);
+                any = true;
+            }
+            if (u >= 0 && !any && last) out += ' ' + QByteArray::number(last);  // n:* always has the last one
+            s->write(out + "\r\n");
+            ok();
+        } else if (up.startsWith("UID FETCH ")) {
+            const QByteArrayList parts = rest.mid(10).split(' ');
+            QSet<quint32> set;
+            for (const QByteArray &x : parts.first().split(',')) set.insert(x.toUInt());
+            const QByteArray items = rest.mid(10 + parts.first().size() + 1);
+            int seq = 0;
+            for (const M &m : std::as_const(mails)) {
+                if (m.box != st.box) continue;
+                ++seq;
+                if (!set.contains(m.uid)) continue;
+                QByteArray r = "* " + QByteArray::number(seq) + " FETCH (UID " + QByteArray::number(m.uid);
+                if (items.contains("BODYSTRUCTURE"))
+                    r += " FLAGS (" + m.flags.join(' ') + ") INTERNALDATE \" 3-Dec-2026 09:15:00 +0100\" RFC822.SIZE 1000 ENVELOPE " + m.envelope + " BODYSTRUCTURE " + m.structure;
+                const qsizetype b = items.indexOf("BODY.PEEK[");
+                if (b >= 0) {
+                    const QByteArray sec = items.mid(b + 10, items.indexOf(']', b) - b - 10), data = m.sections.value(sec);
+                    r += " BODY[" + sec + "]" + (items.contains("]<") ? "<0>" : "") + " {" + QByteArray::number(data.size()) + "}\r\n" + data;
+                }
+                s->write(r + ")\r\n");
+            }
+            ok();
+        } else if (up.startsWith("UID STORE ")) {
+            const QByteArrayList w = rest.split(' ');
+            if (M *m = find(w.value(2).toUInt())) {
+                const QByteArray f = rest.mid(rest.indexOf('(') + 1).chopped(1);
+                if (w.value(3).startsWith('+')) {
+                    if (!m->flags.contains(f)) m->flags << f;
+                } else m->flags.removeAll(f);
+            }
+            ok();
+        } else if (up.startsWith("UID MOVE ")) {
+            if (M *m = find(rest.split(' ').value(2).toUInt())) m->box = quoted(rest, 9);
+            ok();
+        } else if (up.startsWith("LOGOUT")) {
+            s->write("* BYE see you\r\n");
+            ok();
+            s->disconnectFromHost();
+        } else s->write(tag + " BAD what?\r\n");
     }
 };
 
@@ -630,8 +795,33 @@ $f.Controls.Add($l)
         Uia::Info under;
         quintptr where = 0;
         const QPoint mid = Uia::info({quintptr(Win::find(w)), QStringLiteral("Go on"), {}, {}, {}, 1}).rect.center();
-        if (Uia::at(mid, &under, &where)) QCOMPARE(under.name, QStringLiteral("Go on"));
-        else qInfo("nothing can be pointed at on this desktop");
+        if (Uia::at(mid, &under, &where)) {
+            QCOMPARE(under.name, QStringLiteral("Go on"));
+            const Uia::Named n = Uia::nameFor(under, where);
+            QCOMPARE(n.name, QStringLiteral("Go on"));
+            QCOMPARE(n.type, QStringLiteral("Button"));
+            QVERIFY2(Win::matches(Win::info(Win::find(w)), n.win), qPrintable(n.win));
+            // a recorded click on it is a click on "Go on", wherever it is then
+            RecordOptions o;
+            o.names = true;
+            o.delays = RecordOptions::None;
+            Recorder rec(eng);
+            rec.start(o);
+            HookEvent e;
+            e.type = HookEvent::Key;
+            e.code = Keys::mouse(Keys::LButton);
+            e.x = mid.x(), e.y = mid.y();
+            e.down = true;
+            e.us = Clock::us();
+            emit eng->rawEvent(e);
+            e.down = false;
+            e.us += 50000;
+            emit eng->rawEvent(e);
+            const Actions a = rec.stop();
+            QCOMPARE(a.size(), 1);
+            QCOMPARE(a[0].type, QStringLiteral("ui.click"));
+            QCOMPARE(a[0].p["name"].toString(), QStringLiteral("Go on"));
+        } else qInfo("nothing can be pointed at on this desktop");
     }
 
     // ============================================================================================ system
@@ -699,6 +889,119 @@ $f.Controls.Add($l)
         QVERIFY(said.contains(QStringLiteral("MAIL FROM:<ann@x.org>")) && said.contains(QStringLiteral("RCPT TO:<c@z.org>")) && said.contains(QStringLiteral("RCPT TO:<secret@q.org>")));
         QVERIFY(got.contains("Subject: =?UTF-8?B?") && !got.contains("secret@q.org") && got.contains("multipart/mixed") && got.contains(QByteArray("attached").toBase64()));
         QVERIFY(!got.contains("pass99word"));
+    }
+
+    void imap() {
+        FakeImap fake;
+        const QString name = QStringLiteral("keyrondo-test-") + newId();
+        QVERIFY(Vault::set({name, QString::fromUtf8(fake.user), QString::fromUtf8(fake.pass)}));
+        struct Forget {
+            QString n;
+            ~Forget() { Vault::remove(n); }
+        } forget{name};
+        const QJsonObject server{{"host", "127.0.0.1"}, {"port", fake.sv.serverPort()}, {"security", "none"}, {"entry", name}};
+        const auto with = [&](QJsonObject p) {
+            for (auto i = server.begin(); i != server.end(); ++i) p[i.key()] = i.value();
+            return p;
+        };
+        QString err;
+        // the unread ones, newest first, with their text; a logo in the text isn't an attachment
+        QVariant v = flow({Act("im.read", with({{"folder", "Inbox"}, {"unread", true}, {"days", 0}, {"body", true}, {"var", "mails"}}))}, "tojson(mails)", &err);
+        QCOMPARE(err, QString());
+        const QVariantList rows = QJsonDocument::fromJson(v.toString().toUtf8()).array().toVariantList();
+        QCOMPARE(rows.size(), 2);
+        const QVariantMap first = rows[0].toMap(), second = rows[1].toMap();
+        QCOMPARE(first.value("Subject").toString(), QStringLiteral("Order 5"));
+        QCOMPARE(first.value("From").toString(), QStringLiteral("Cé"));
+        QCOMPARE(first.value("Address").toString(), QStringLiteral("c@z.org"));
+        QCOMPARE(first.value("Body").toString(), QStringLiteral("Order number 5"));
+        QCOMPARE(second.value("Subject").toString(), QStringLiteral("Über uns"));
+        QCOMPARE(second.value("From").toString(), QStringLiteral("Ann Example"));
+        QCOMPARE(second.value("Body").toString(), QStringLiteral("Grüße\nAnn"));
+        QCOMPARE(second.value("Files").toString(), QStringLiteral("invoice.pdf"));
+        QVERIFY(second.value("Id").toString().startsWith(QLatin1String("imap://")));
+        QVERIFY(!second.value("Id").toString().contains(QString::fromUtf8(fake.pass)));
+        // all of them; HTML becomes text, in its own letters
+        v = flow({Act("im.read", with({{"unread", false}, {"days", 0}, {"subject", "Lunch"}, {"var", "mails"}}))}, "mails[0].Body", &err);
+        QCOMPARE(err, QString());
+        QCOMPARE(v.toString(), QStringLiteral("Café at 12\nok"));
+        // letters other than ASCII are looked for too
+        v = flow({Act("im.read", with({{"unread", false}, {"days", 0}, {"subject", "über"}, {"var", "mails"}}))}, "len(mails)", &err);
+        QCOMPARE(err, QString());
+        QCOMPARE(v.toInt(), 1);
+        bool utf = false;
+        for (const QByteArray &x : std::as_const(fake.said)) utf |= x.contains("CHARSET UTF-8");
+        QVERIFY(utf);
+        // its attachments; marked as read; moved; deleted to the trash
+        v = flow({Act("im.read", with({{"unread", true}, {"days", 0}, {"attach", true}, {"var", "mails"}})), Act("im.files", {{"mail", "mails[0]"}, {"folder", dir.path()}, {"filter", ""}, {"var", "files"}}),
+                  Act("im.change", {{"mail", "mails[0]"}, {"do", "read"}}), Act("im.change", {{"mail", "mails[0]"}, {"do", "move"}, {"folder", "archive"}})},
+                 "join(files, '|')", &err);
+        QCOMPARE(err, QString());
+        QCOMPARE(QDir::fromNativeSeparators(v.toString()), dir.path() + QStringLiteral("/invoice.pdf"));
+        QCOMPARE(read(dir.filePath(QStringLiteral("invoice.pdf"))), QByteArray("%PDF-fake"));
+        QVERIFY(fake.find(101)->flags.contains("\\Seen"));
+        QCOMPARE(fake.find(101)->box, QByteArray("Archive"));
+        flow({Act("im.read", with({{"subject", "Order"}, {"days", 0}, {"var", "mails"}})), Act("im.change", {{"mail", "mails[0]"}, {"do", "delete"}})}, "", &err);
+        QCOMPARE(err, QString());
+        QCOMPARE(fake.find(103)->box, QByteArray("Gel&APY-scht"));
+        // a wrong password: said, and never shown
+        QVERIFY(Vault::set({name, QString::fromUtf8(fake.user), QStringLiteral("wrong-one")}));
+        flow({Act("im.read", with({{"var", "mails"}}))}, "", &err);
+        QVERIFY2(err.contains(QLatin1String("doesn't let you in")) && err.contains(QLatin1String("Invalid credentials")) && !err.contains(QLatin1String("wrong-one")), qPrintable(err));
+        // new mail: the first look takes note of what's there; the next one finds what came since
+        Imap::Server sv;
+        sv.host = QStringLiteral("127.0.0.1");
+        sv.port = fake.sv.serverPort();
+        sv.security = QStringLiteral("none");
+        sv.user = QString::fromUtf8(fake.user);
+        sv.secret = QString::fromUtf8(fake.pass);
+        Imap::Watch w;
+        QVector<Imap::Mail> fresh;
+        const auto aside = [](const std::function<void()> &f) {
+            std::atomic<bool> done{false};
+            std::thread t([&] {
+                f();
+                done = true;
+            });
+            while (!done) QTest::qWait(5);
+            t.join();
+        };
+        aside([&] {
+            Imap::Session s;
+            err = s.open(sv);
+            if (err.isEmpty()) err = w.look(s, QStringLiteral("Inbox"), &fresh);
+        });
+        QCOMPARE(err, QString());
+        QVERIFY(fresh.isEmpty());
+        QCOMPARE(w.next, 104u);
+        aside([&] {
+            Imap::Session s;
+            err = s.open(sv);
+            if (err.isEmpty()) err = w.look(s, QStringLiteral("Inbox"), &fresh);
+        });
+        QVERIFY(fresh.isEmpty());  // nothing new
+        FakeImap::M d;
+        d.uid = 104;
+        d.envelope = R"(("Thu, 03 Dec 2026 12:00:00 +0100" "New one" ((NIL NIL "dan" "q.org")) NIL NIL NIL NIL NIL NIL "<4@q.org>"))";
+        d.structure = R"(("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 5 1 NIL NIL NIL NIL))";
+        d.sections = {{"1", "Hello"}};
+        fake.mails.append(d);
+        fake.nextUid = 105;
+        aside([&] {
+            Imap::Session s;
+            err = s.open(sv);
+            if (err.isEmpty()) err = w.look(s, QStringLiteral("Inbox"), &fresh);
+        });
+        QCOMPARE(err, QString());
+        QCOMPARE(fresh.size(), 1);
+        QCOMPARE(fresh[0].subject, QStringLiteral("New one"));
+        QCOMPARE(fresh[0].text, QStringLiteral("Hello"));
+        QCOMPARE(w.next, 105u);
+        // the ways mail is written
+        QCOMPARE(Imap::decodeFolder(Imap::encodeFolder(QStringLiteral("Entwürfe & Notizen"))), QStringLiteral("Entwürfe & Notizen"));
+        QCOMPARE(Imap::encodeFolder(QStringLiteral("Gelöscht")), QByteArray("Gel&APY-scht"));
+        QCOMPARE(Imap::decodeHeader("=?utf-8?q?caf=C3=A9?= =?utf-8?b?IGF0?= noon"), QStringLiteral("café at noon"));
+        QCOMPARE(Imap::htmlText(QStringLiteral("<table><tr><td>a</td><td>b</td></tr></table>&amp;&#8364;")), QStringLiteral("a\tb\n&€"));
     }
 
     void checks() {

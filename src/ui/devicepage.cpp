@@ -77,7 +77,7 @@ void KeyTimeline::paintEvent(QPaintEvent *) {
     const qint64 now = m_frozen ? m_frozen : Clock::us(), from = now - m_span;
     const int left = 92, head = 16;
     const double w = width() - left - 10;
-    QFont f(QStringLiteral("Segoe UI"));
+    QFont f(Theme::family());
     f.setPixelSize(11);
     p.setFont(f);
     const auto x = [&](qint64 us) { return left + w * double(us - from) / double(m_span); };

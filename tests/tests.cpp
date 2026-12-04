@@ -15,11 +15,17 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QTest>
 #include <QTimer>
 #include <QXmlStreamReader>
 
 #include "core/defs.h"
+#include "core/gesture.h"
+#include "engine/voice.h"
+#include "auto/uia.h"
+#include "engine/midi.h"
+#include <sapi.h>
 #include "core/expr.h"
 #include "core/frames.h"
 #include "core/interchange.h"
@@ -264,6 +270,29 @@ struct DrawingGame : FrameCounter {
         return int(std::upper_bound(at.begin(), at.end(), us) - at.begin());
     }
 };
+
+// Windows' voice says something into a WAV file, for the speech recognition to hear without a microphone.
+static bool sayToFile(const QString &text, const QString &wav) {
+    static const GUID waveFormat = {0xc31adbae, 0x527f, 0x4ff5, {0xa2, 0x30, 0xf6, 0x2b, 0xb6, 0x1f, 0xf7, 0x0c}};
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ISpVoice *v = nullptr;
+    ISpStream *f = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void **>(&v))) &&
+        SUCCEEDED(CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_ISpStream, reinterpret_cast<void **>(&f)))) {
+        WAVEFORMATEX w{};
+        w.wFormatTag = WAVE_FORMAT_PCM, w.nChannels = 1, w.nSamplesPerSec = 16000, w.wBitsPerSample = 16;
+        w.nBlockAlign = 2, w.nAvgBytesPerSec = 32000;
+        if (SUCCEEDED(f->BindToFile(reinterpret_cast<const wchar_t *>(wav.utf16()), SPFM_CREATE_ALWAYS, &waveFormat, &w, 0)) && SUCCEEDED(v->SetOutput(f, TRUE))) {
+            // a moment of quiet before and after, as when someone speaks
+            ok = SUCCEEDED(v->Speak(reinterpret_cast<const wchar_t *>((QStringLiteral("<silence msec=\"400\"/>") + text + QStringLiteral("<silence msec=\"800\"/>")).utf16()), SPF_IS_XML, nullptr));
+            f->Close();
+        }
+    }
+    if (f) f->Release();
+    if (v) v->Release();
+    return ok;
+}
 
 class Tests : public QObject {
     Q_OBJECT
@@ -3944,6 +3973,49 @@ private slots:
         QVERIFY2(pts.size() < 20 && pts.last().endsWith(QLatin1String("500,100")), qPrintable(a[0].p["path"].toString()));  // a straight line
         QCOMPARE(qRound(actionDefs().find(a[0].type)->duration(a[0].p)), 400);
     }
+    void recordNames() {
+        RecordOptions o;
+        o.names = true;
+        const QPoint p(100, 200);
+        auto named = [](Recorded r, const char *name) {
+            r.el = QJsonObject{{"win", "Saving exe:notepad.exe"}, {"name", QString::fromUtf8(name)}, {"type", "Button"}, {"id", ""}};
+            return r;
+        };
+        // a click on a button: by its name; the pointer isn't moved there first
+        Actions a = Recorder::build({named(R("LButton", true, 0, p), "Save"), R("LButton", false, 60, p), R("A", true, 300), R("A", false, 330)}, o);
+        QCOMPARE(show(a), QStringLiteral("ui.click 240ms A(30)"));
+        QCOMPARE(a[0].p["name"].toString(), QStringLiteral("Save"));
+        QCOMPARE(a[0].p["win"].toString(), QStringLiteral("Saving exe:notepad.exe"));
+        QCOMPARE(a[0].p["how"].toString(), QStringLiteral("click"));
+        // what Windows couldn't name stays a click on its place; so does a double click and a right click
+        QCOMPARE(show(Recorder::build({R("LButton", true, 0, p), R("LButton", false, 60, p)}, o)), QStringLiteral("click1@100,200"));
+        QCOMPARE(show(Recorder::build({named(R("LButton", true, 0, p), "Save"), R("LButton", false, 60, p), named(R("LButton", true, 160, p), "Save"), R("LButton", false, 200, p)}, o)), QStringLiteral("click2@100,200"));
+        QCOMPARE(show(Recorder::build({named(R("RButton", true, 0, p), "Save"), R("RButton", false, 60, p)}, o)), QStringLiteral("click1@100,200"));
+        // a drag stays a drag
+        QCOMPARE(show(Recorder::build({named(R("LButton", true, 0, p), "Save"), R("LButton", false, 300, QPoint(300, 200))}, o)), QStringLiteral("mouse.move mouse.down 300ms mouse.move mouse.up"));
+        // without it, a click on its place
+        o.names = false;
+        QCOMPARE(show(Recorder::build({named(R("LButton", true, 0, p), "Save"), R("LButton", false, 60, p)}, o)), QStringLiteral("click1@100,200"));
+        QVERIFY(RecordOptions::fromJson(RecordOptions{.names = true}.toJson()).names);
+        // the name a macro finds it by: a name, or an Automation ID where the name won't do
+        Uia::Info i;
+        i.name = QStringLiteral("Save");
+        i.type = QStringLiteral("Button");
+        i.id = QStringLiteral("1001");
+        Uia::Named n = Uia::nameFor(i, 0);
+        QCOMPARE(n.name, QStringLiteral("Save"));
+        QVERIFY(n.id.isEmpty());
+        i.type = QStringLiteral("Edit");
+        i.name = QStringLiteral("Search");
+        i.id = QStringLiteral("searchBox");
+        n = Uia::nameFor(i, 0);
+        QCOMPARE(n.id, QStringLiteral("searchBox"));
+        QVERIFY(n.name.isEmpty());
+        i.type = QStringLiteral("Custom");
+        i.name.clear();
+        i.id.clear();
+        QVERIFY(!Uia::nameFor(i, 0).ok());
+    }
     void recordText() {
         RecordOptions o;
         o.text = true;
@@ -4010,6 +4082,146 @@ private slots:
         QCOMPARE(show(ms[0].actions), QStringLiteral("+A -A 50ms +Up mouse.down"));
         QVERIFY(Interchange::fromSynapse("not xml", &err).isEmpty() && !err.isEmpty());
         QVERIFY(Interchange::fromSynapse("<a><b/></a>", &err).isEmpty());
+    }
+    void importKinds() {
+        QCOMPARE(Interchange::kindOf(QStringLiteral("a.rec"), QByteArray(40, '\0')), QStringLiteral("tinytask"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("settings.db"), "SQLite format 3\0abc"), QStringLiteral("ghub"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("x.json"), R"({"cards":{"cards":[]}})"), QStringLiteral("ghub"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("p.cueprofile"), "<?xml?><cereal/>"), QStringLiteral("icue"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("p.xml"), "<x><polymorphic_name>DelayMacroActionEvent</polymorphic_name></x>"), QStringLiteral("icue"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("m.xml"), "<?xml version=\"1.0\"?><Macro/>"), QStringLiteral("synapse"));
+        QCOMPARE(Interchange::kindOf(QStringLiteral("m.keyrondo"), R"({"macros":[]})"), QString());
+    }
+    void importTinyTask() {
+        QByteArray rec;
+        auto put = [&](quint32 msg, quint32 l, quint32 h, quint32 t) {
+            for (quint32 v : {msg, l, h, t, 0u}) {
+                char b[4];
+                qToLittleEndian(v, b);
+                rec.append(b, 4);
+            }
+        };
+        const quint32 t0 = 0xFFFFFF00u;  // Windows' clock goes round during it
+        put(WM_KEYUP, 'R' | (0x13 << 8), 1, t0);  // the end of TinyTask's own hotkey: left out
+        put(WM_MOUSEMOVE, 100, 200, t0 + 10);
+        put(WM_MOUSEMOVE, 150, 220, t0 + 30);
+        put(WM_LBUTTONDOWN, 150, 220, t0 + 60);
+        put(WM_LBUTTONUP, 150, 220, t0 + 110);
+        put(WM_KEYDOWN, 'A' | (0x1E << 8), 1, t0 + 300);
+        put(WM_KEYDOWN, 'A' | (0x1E << 8), 1, t0 + 330);  // held so long it repeats
+        put(WM_KEYUP, 'A' | (0x1E << 8), 1, t0 + 360);
+        put(WM_KEYDOWN, VK_RETURN | (0x1C << 8), 1 | 0x8000, t0 + 400);  // the number pad's Enter
+        put(WM_KEYUP, VK_RETURN | (0x1C << 8), 1 | 0x8000, t0 + 420);
+        put(WM_MOUSEWHEEL, 150, 220u | (0xFF10u << 16), t0 + 500);  // two notches towards you
+        put(WM_MOUSEWHEEL, 150, 220, t0 + 600);                      // a turn that can't be read
+        QString err;
+        const auto ms = Interchange::fromTinyTask(rec, QStringLiteral("Farm"), &err);
+        QCOMPARE(ms.size(), 1);
+        QCOMPARE(ms[0].name, QStringLiteral("Farm"));
+        QCOMPARE(show(ms[0].actions), QStringLiteral("mouse.path 30ms click1@0,0 190ms A(60) 40ms NumEnter(20) 80ms scroll down 2"));
+        QVERIFY2(ms[0].actions[0].p["path"].toString().contains(QLatin1String("150,220")), qPrintable(ms[0].actions[0].p["path"].toString()));
+        QCOMPARE(ms[0].actions[0].p["rel"].toString(), QStringLiteral("screen"));
+        QVERIFY2(err.contains(QLatin1String("1 turns")) || err.contains(QLatin1String("wheel")), qPrintable(err));
+        QVERIFY(Interchange::fromTinyTask(QByteArray(21, 'x'), {}, &err).isEmpty() && !err.isEmpty());
+        QVERIFY(Interchange::fromTinyTask(QByteArray(40, 'x'), {}, &err).isEmpty() && !err.isEmpty());  // nothing it knows
+    }
+    static QByteArray ghubSample() {
+        return R"({"cards":{"cards":[
+          {"attribute":"MACRO_PLAYBACK","name":"Copy","id":"1","macro":{"type":"SEQUENCE","sequence":{"defaultDelay":50,"useDefaultDelay":false,"components":[
+            {"keyboard":{"displayName":"Left Ctrl","hidUsage":224,"isDown":true}},
+            {"keyboard":{"displayName":"C","hidUsage":6,"isDown":true}},
+            {"delay":{"durationMs":40}},
+            {"keyboard":{"displayName":"C","hidUsage":6,"isDown":false}},
+            {"keyboard":{"displayName":"Left Ctrl","hidUsage":224,"isDown":false}},
+            {"delay":{"durationMs":300}},
+            {"mouse":{"button":{"hidUsage":1,"isDown":true}}},
+            {"mouse":{"button":{"hidUsage":1,"isDown":false}}},
+            {"textBlock":{"text":"hi {you}"}}]}}},
+          {"attribute":"MACRO_PLAYBACK","name":"Standard","macro":{"type":"SEQUENCE","sequence":{"defaultDelay":30,"useDefaultDelay":true,"simpleSequence":{"components":[
+            {"keyboard":{"hidUsage":40,"isDown":true}},{"keyboard":{"hidUsage":40,"isDown":false}},
+            {"keyboard":{"hidUsage":88,"isDown":true}},{"keyboard":{"hidUsage":88,"isDown":false}},{"gamepad":{}}]}}}},
+          {"attribute":"MACRO_PLAYBACK","name":"Save","macro":{"type":"KEYSTROKE","keystroke":{"code":22,"modifiers":[224,225]}}},
+          {"attribute":"MACRO_PLAYBACK","name":"Launch","macro":{"type":"LAUNCH_APPLICATION","launchApplication":{"path":"x.exe"}}},
+          {"attribute":"PROFILE","name":"Not a macro"}]}})";
+    }
+    static void checkGHub(const QVector<Macro> &ms, const QString &err) {
+        QCOMPARE(ms.size(), 3);
+        QCOMPARE(ms[0].name, QStringLiteral("Copy"));
+        QCOMPARE(show(ms[0].actions), QStringLiteral("Ctrl+C(40) 300ms click1@0,0 “hi {{you}}”"));
+        QCOMPARE(show(ms[1].actions), QStringLiteral("Enter(30) 30ms NumEnter(30)"));
+        QCOMPARE(show(ms[2].actions), QStringLiteral("Ctrl+Shift+S(30)"));
+        QVERIFY2(err.contains(QLatin1String("1 step")) && err.contains(QLatin1String("1 G HUB macro of a kind")), qPrintable(err));
+    }
+    void importGHub() {
+        QString err;
+        checkGHub(Interchange::fromGHubJson(ghubSample(), &err), err);
+        QVERIFY(Interchange::fromGHubJson("{]", &err).isEmpty() && !err.isEmpty());
+        QVERIFY(Interchange::fromGHubJson(R"({"cards":{"cards":[]}})", &err).isEmpty() && err.contains(QLatin1String("No macros")));
+
+        // as G HUB keeps it: in SQLite, the newest row, and still in the write-ahead log while G HUB has it open
+        HMODULE lib = LoadLibraryExW(L"winsqlite3.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!lib) QSKIP("Windows' SQLite isn't here");
+        using Open = int(WINAPI *)(const char *, void **, int, const char *);
+        using Exec = int(WINAPI *)(void *, const char *, void *, void *, char **);
+        using Close = int(WINAPI *)(void *);
+        auto open = reinterpret_cast<Open>(reinterpret_cast<void *>(GetProcAddress(lib, "sqlite3_open_v2")));
+        auto exec = reinterpret_cast<Exec>(reinterpret_cast<void *>(GetProcAddress(lib, "sqlite3_exec")));
+        auto close = reinterpret_cast<Close>(reinterpret_cast<void *>(GetProcAddress(lib, "sqlite3_close")));
+        QVERIFY(open && exec && close);
+        QTemporaryDir dir;
+        const QString db = dir.filePath(QStringLiteral("settings.db"));
+        void *h = nullptr;
+        QCOMPARE(open(QDir::toNativeSeparators(db).toUtf8().constData(), &h, 6, nullptr), 0);
+        QString json = QString::fromUtf8(ghubSample());
+        json.replace(QLatin1Char('\''), QLatin1String("''"));
+        const QByteArray sql = "PRAGMA journal_mode=WAL; CREATE TABLE DATA(_id INTEGER PRIMARY KEY, _date_created DATETIME, FILE BLOB);"
+                               "INSERT INTO DATA(FILE) VALUES(CAST('{\"cards\":{\"cards\":[]}}' AS BLOB));"
+                               "INSERT INTO DATA(FILE) VALUES(CAST('" + json.toUtf8() + "' AS BLOB));";
+        QCOMPARE(exec(h, sql.constData(), nullptr, nullptr, nullptr), 0);
+        QVERIFY(QFile::exists(db + QStringLiteral("-wal")));
+        const auto ms = Interchange::fromGHub(db, &err);
+        close(h);
+        FreeLibrary(lib);
+        checkGHub(ms, err);
+        QVERIFY(Interchange::fromGHub(dir.filePath(QStringLiteral("none.db")), &err).isEmpty() && !err.isEmpty());
+    }
+    void importICue() {
+        const QByteArray xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<cereal><value0><profile><name>My profile</name><actions size="dynamic"><value0>
+ <polymorphic_id>2147483649</polymorphic_id><polymorphic_name>MacroAction</polymorphic_name>
+ <ptr_wrapper><valid>1</valid><data>
+  <base><name>Copy and wait</name><enabled>true</enabled></base>
+  <events size="dynamic">
+   <value0><polymorphic_id>2147483650</polymorphic_id><polymorphic_name>KeyboardMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><keys size="dynamic"><value0>Key_LeftCtrl</value0><value1>Key_C</value1></keys><type>KeyStroke</type></data></ptr_wrapper></value0>
+   <value1><polymorphic_id>2147483651</polymorphic_id><polymorphic_name>DelayMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><useRandom>true</useRandom><delay>100</delay><delayMin>80</delayMin><delayMax>120</delayMax></data></ptr_wrapper></value1>
+   <value2><polymorphic_id>2</polymorphic_id>
+    <ptr_wrapper><valid>1</valid><data><keys size="dynamic"><value0>Key_Escape</value0></keys><type>KeyPress</type></data></ptr_wrapper></value2>
+   <value3><polymorphic_id>2</polymorphic_id>
+    <ptr_wrapper><valid>1</valid><data><keys size="dynamic"><value0>Key_Escape</value0></keys><type>KeyRelease</type></data></ptr_wrapper></value3>
+   <value4><polymorphic_id>2147483652</polymorphic_id><polymorphic_name>MouseButtonMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><button>2</button><type>ButtonDoubleClick</type></data></ptr_wrapper></value4>
+   <value5><polymorphic_id>2147483653</polymorphic_id><polymorphic_name>MouseMoveMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><isAbsolute>true</isAbsolute><x>300</x><y>400</y></data></ptr_wrapper></value5>
+   <value6><polymorphic_id>2147483654</polymorphic_id><polymorphic_name>MouseScrollMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><x>0</x><y>-240</y></data></ptr_wrapper></value6>
+   <value7><polymorphic_id>2147483655</polymorphic_id><polymorphic_name>GamepadMacroActionEvent</polymorphic_name>
+    <ptr_wrapper><valid>1</valid><data><foo>1</foo></data></ptr_wrapper></value7>
+  </events>
+ </data></ptr_wrapper></value0></actions></profile></value0></cereal>)";
+        QString err;
+        const auto ms = Interchange::fromICue(xml, &err);
+        QCOMPARE(ms.size(), 1);
+        QCOMPARE(ms[0].name, QStringLiteral("Copy and wait"));
+        QCOMPARE(show(ms[0].actions), QStringLiteral("Ctrl+C(30) 80ms Esc(0) click2@0,0 mouse.move scroll down 2"));
+        QCOMPARE(ms[0].actions[1].p["max"].toInt(), 120);
+        QCOMPARE(ms[0].actions[3].p["button"].toString(), QStringLiteral("RButton"));
+        QCOMPARE(ms[0].actions[4].p["x"].toInt(), 300);
+        QCOMPARE(ms[0].actions[4].p["rel"].toString(), QStringLiteral("screen"));
+        QVERIFY2(err.contains(QLatin1String("1 step")), qPrintable(err));
+        QVERIFY(Interchange::fromICue("<cereal><value0/></cereal>", &err).isEmpty() && !err.isEmpty());
+        QVERIFY(Interchange::fromICue("PK\x03\x04", &err).isEmpty() && !err.isEmpty());
     }
     void autoHotkey() {
         Macro m = add({tap("Ctrl+C"), delay(50), A("flow.repeat", {{"n", 3}}), A("text.type", {{"text", "say \"hi\""}}), A("flow.end"), A("web.request", {{"url", "http://x"}})});
@@ -4159,6 +4371,267 @@ private slots:
         for (int i = 0; i < n; ++i) eng->hook().simulate(K("G"), i % 2 == 0);
         qInfo("hook: %.2f µs per event with 60 hotkeys", double(t.nsecsElapsed()) / 1000 / n);
         QVERIFY(double(t.nsecsElapsed()) / 1000 / n < 100);
+    }
+    void gestureShapes() {
+        using namespace Gesture;
+        QCOMPARE(parse(QStringLiteral("L D R")), (QStringList{"L", "D", "R"}));
+        QCOMPARE(parse(QStringLiteral("←↓→")), (QStringList{"L", "D", "R"}));
+        QCOMPARE(parse(QStringLiteral("ldr")), (QStringList{"L", "D", "R"}));
+        QCOMPARE(parse(QStringLiteral("left, down, right")), (QStringList{"L", "D", "R"}));
+        QCOMPARE(parse(QStringLiteral("UL dr ↗")), (QStringList{"UL", "DR", "UR"}));
+        QVERIFY(parse(QStringLiteral("circle")).isEmpty());
+        QCOMPARE(arrows({"L", "D", "UR"}), QStringLiteral("← ↓ ↗"));
+        // an L, drawn by a hand that wobbles: left, then down
+        QVector<QPointF> l;
+        for (int i = 0; i <= 150; i += 2) l << QPointF(400 - i, 200 + (i % 6 == 0 ? 3 : 0));
+        for (int i = 0; i <= 120; i += 2) l << QPointF(250 + (i % 8 == 0 ? -2 : 1), 200 + i);
+        QCOMPARE(strokes(l, false), (QStringList{"L", "D"}));
+        QVERIFY(fits({"L", "D"}, l));
+        QVERIFY(!fits({"L", "D", "R"}, l));
+        // a check mark: down-right, then up-right, in eight directions
+        QVector<QPointF> v;
+        for (int i = 0; i <= 60; i += 2) v << QPointF(100 + i, 100 + i);
+        for (int i = 0; i <= 120; i += 2) v << QPointF(160 + i, 160 - i);
+        QCOMPARE(strokes(v, true), (QStringList{"DR", "UR"}));
+        // too short to be one; a little hook at the end doesn't count
+        QVERIFY(strokes({{0, 0}, {5, 3}, {9, 4}}, false).isEmpty());
+        QVector<QPointF> r;
+        for (int i = 0; i <= 200; i += 4) r << QPointF(i, 0);
+        r << QPointF(200, 6) << QPointF(197, 9);
+        QCOMPARE(strokes(r, false), QStringList{"R"});
+    }
+    void gestureHook() {
+        Macro &m = add({tap("A")});
+        m.triggers = {Trigger{newId(), QStringLiteral("gesture"), {{"button", "RButton"}, {"shape", "L D"}}, true}};
+        sent.clear();
+        Hook &h = eng->hook();
+        h.resend = [this](Keys::Code c, bool down, int) { sent << (down ? QStringLiteral("+") : QStringLiteral("-")) + Keys::name(c); };
+        h.pointerShown = [] { return true; };
+        eng->rebuild();
+        out->clear();
+        QSignalSpy drawn(eng, &Engine::gestureDrawn);
+        const auto draw = [&](qint64 t, bool down2 = true) {
+            QVERIFY(h.gestureButton(K("RButton"), true, 500, 300, t));
+            for (int i = 1; i <= 20; ++i) h.gestureMove(500 - i * 8, 300, t + i * 5000);
+            for (int i = 1; i <= 20; ++i) h.gestureMove(340, 300 + (down2 ? i : -i) * 8, t + 100000 + i * 5000);
+            QVERIFY(h.gestureButton(K("RButton"), false, 340, down2 ? 460 : 140, t + 300000));
+        };
+        draw(Clock::us());
+        QCOMPARE(ran(), 1);
+        QVERIFY2(sent.isEmpty(), qPrintable(sent.join(' ')));   // programs got nothing of it
+        QTRY_VERIFY(!drawn.isEmpty() && drawn.last().at(0).toInt() == 2);
+        QCOMPARE(drawn.last().at(2).toString(), QStringLiteral("← ↓"));
+        QVERIFY(drawn.last().at(3).toString() == m.name);
+        // another shape: nothing runs, nothing goes to programs either
+        draw(Clock::us(), false);
+        QCOMPARE(ran(), 0);
+        QVERIFY(sent.isEmpty());
+        // a click without a line goes on to the program after all
+        qint64 t = Clock::us();
+        QVERIFY(h.gestureButton(K("RButton"), true, 500, 300, t));
+        h.gestureMove(503, 301, t + 20000);
+        QVERIFY(h.gestureButton(K("RButton"), false, 503, 301, t + 90000));
+        QCOMPARE(sent, (QStringList{"+RButton", "-RButton"}));
+        QCOMPARE(ran(), 0);
+        // held still first, then moved: a drag; it goes on, and so does its release
+        sent.clear();
+        t = Clock::us();
+        QVERIFY(h.gestureButton(K("RButton"), true, 500, 300, t));
+        h.gestureMove(540, 300, t + (Gesture::HoldMs + 100) * 1000ll);
+        QCOMPARE(sent, QStringList{"+RButton"});
+        QVERIFY(!h.gestureButton(K("RButton"), false, 560, 300, t + 900000));
+        // another button while drawing: no gesture, the right one goes on first
+        sent.clear();
+        t = Clock::us();
+        QVERIFY(h.gestureButton(K("RButton"), true, 500, 300, t));
+        h.gestureMove(470, 300, t + 10000);
+        QVERIFY(!h.gestureButton(K("LButton"), true, 470, 300, t + 20000));
+        QCOMPARE(sent, QStringList{"+RButton"});
+        QVERIFY(!h.gestureButton(K("RButton"), false, 470, 300, t + 30000));
+        QVERIFY(!h.gestureButton(K("LButton"), false, 470, 300, t + 40000));
+        // the middle button has no gesture; a hidden pointer (a game's camera) takes none; nor while hotkeys are off
+        QVERIFY(!h.gestureButton(K("MButton"), true, 500, 300, Clock::us()));
+        h.pointerShown = [] { return false; };
+        QVERIFY(!h.gestureButton(K("RButton"), true, 500, 300, Clock::us()));
+        QVERIFY(!h.gestureButton(K("RButton"), false, 500, 300, Clock::us()));
+        h.pointerShown = [] { return true; };
+        eng->setSuspended(true);
+        QVERIFY(!h.gestureButton(K("RButton"), true, 500, 300, Clock::us()));
+        QVERIFY(!h.gestureButton(K("RButton"), false, 500, 300, Clock::us()));
+        eng->setSuspended(false);
+        // no gesture triggers: the button is the program's
+        m.triggers.clear();
+        eng->rebuild();
+        QVERIFY(!h.gestureButton(K("RButton"), true, 500, 300, Clock::us()));
+        QVERIFY(!h.gestureButton(K("RButton"), false, 500, 300, Clock::us()));
+        QCOMPARE(triggerDefs().summary(QStringLiteral("gesture"), {{"button", "XButton1"}, {"shape", "ldr"}}, lib), QStringLiteral("← ↓ → with the Back button"));
+    }
+    void voiceHeard() {
+        const QString engine = VoiceListener::recogniser();
+        if (engine.isEmpty()) QSKIP("Windows has no speech recognition here");
+        const QString wav = dir.path() + QStringLiteral("/said.wav");
+        QVERIFY(sayToFile(QStringLiteral("open the map"), wav));
+        QVERIFY(QFileInfo(wav).size() > 20000);
+        VoiceListener v;
+        std::atomic<int> got{-1};
+        QString words;
+        QMutex lock;
+        const QString err = v.start({QStringLiteral("reload the gun"), QStringLiteral("open the map"), QStringLiteral("jump")}, [&](int i, double, const QString &w) {
+            QMutexLocker l(&lock);
+            words = w;
+            got = i;
+        }, 0, wav);
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        for (int i = 0; i < 1500 && got < 0; ++i) QTest::qWait(10);
+        v.stop();
+        qInfo("speech recognition: %s heard “%s”", qPrintable(engine), qPrintable(words));
+        QCOMPARE(int(got), 1);
+        // what isn't on the list isn't taken for something on it
+        QVERIFY(sayToFile(QStringLiteral("the weather is nice today"), wav));
+        got = -1;
+        QVERIFY(v.start({QStringLiteral("reload the gun"), QStringLiteral("open the map")}, [&](int i, double, const QString &) { got = i; }, 0, wav).isEmpty());
+        for (int i = 0; i < 300 && v.listening(); ++i) QTest::qWait(10);
+        QTest::qWait(300);
+        v.stop();
+        QCOMPARE(int(got), -1);
+    }
+    void voiceTrigger() {
+        Macro &m = add({tap("A")});
+        m.triggers = {Trigger{newId(), QStringLiteral("voice"), {{"say", "Open the map\nmap please"}}, true}};
+        eng->rebuild();
+        out->clear();
+        eng->monitors()->heard(QStringLiteral("map please"), 0.8);
+        QCOMPARE(ran(), 1);
+        eng->monitors()->heard(QStringLiteral("something else"), 0.9);
+        QCOMPARE(ran(), 0);
+        QCOMPARE(triggerDefs().summary(QStringLiteral("voice"), {{"say", "Open the map\nmap please"}}, lib), QStringLiteral("“Open the map” or 1 more"));
+    }
+    void midiParse() {
+        Midi::Msg m;
+        QVERIFY(Midi::parse(0x7F2499, QStringLiteral("LPD8"), &m));  // note on, channel 10, note 36, as hard as it goes
+        QCOMPARE(m.kind, 0x90);
+        QCOMPARE(m.channel, 10);
+        QCOMPARE(m.number, 36);
+        QCOMPARE(m.value, 127);
+        QVERIFY(m.press() && !m.release());
+        QCOMPARE(Midi::describe(m), QStringLiteral("Note 36, channel 10 (LPD8)"));
+        QVERIFY(Midi::parse(0x002499, {}, &m) && m.release() && !m.press());  // note on at 0 is a note off
+        QVERIFY(Midi::parse(0x402480, {}, &m) && m.release() && m.kind == 0x80);
+        QVERIFY(Midi::parse(0x4007B0, {}, &m));
+        QCOMPARE(m.kind, 0xB0);
+        QCOMPARE(m.number, 7);
+        QCOMPARE(m.value, 64);
+        QCOMPARE(m.channel, 1);
+        QVERIFY(Midi::parse(0x05C3, {}, &m));
+        QCOMPARE(m.kind, 0xC0);
+        QCOMPARE(m.number, 5);
+        QCOMPARE(m.channel, 4);
+        QCOMPARE(Midi::describe(m), QStringLiteral("Program 5, channel 4"));
+        QVERIFY(!Midi::parse(0xF8, {}, &m));      // the clock
+        QVERIFY(!Midi::parse(0x4000E0, {}, &m));  // pitch bend
+        QVERIFY(!Midi::parse(0x24, {}, &m));      // data without a status
+        // the hub: who listens hears it; after stop(), no more
+        Midi::Hub &h = Midi::Hub::get();
+        h.keepClosed(true);
+        int got = 0;
+        const int id = h.listen([&](const Midi::Msg &) { ++got; });
+        h.inject(m);
+        QCOMPARE(got, 1);
+        h.stop(id);
+        h.inject(m);
+        QCOMPARE(got, 1);
+    }
+    void midiTrigger() {
+        Midi::Hub::get().keepClosed(true);
+        const auto msg = [](quint32 packed, const char *dev = "LPD8 mk2") {
+            Midi::Msg m;
+            Midi::parse(packed, QString::fromLatin1(dev), &m);
+            return m;
+        };
+        Macro &m = add({tap("A")});
+        Trigger t{newId(), QStringLiteral("midi"), triggerDefs().defaults(QStringLiteral("midi")), true};
+        QCOMPARE(t.p.value("number").toInt(), 36);
+        QVERIFY(!t.p.contains("learn"));
+        m.triggers = {t};
+        eng->rebuild();
+        out->clear();
+        Monitors *mon = eng->monitors();
+        mon->midi(msg(0x642499));  // note 36 on channel 10
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x642499));  // still held: not again
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x002499));  // let go
+        mon->midi(msg(0x642599));  // another note
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x642499));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x402489));
+        // one channel; one controller
+        m.triggers[0].p["channel"] = 2;
+        eng->rebuild();
+        mon->midi(msg(0x642499));
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x642491));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x002491));
+        m.triggers[0].p["device"] = QStringLiteral("nanoKONTROL");
+        eng->rebuild();
+        mon->midi(msg(0x642491));
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x642491, "nanoKONTROL2"));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x002491, "nanoKONTROL2"));
+        // when it's let go
+        m.triggers[0].p = QJsonObject{{"kind", "note"}, {"number", 40}, {"channel", 0}, {"event", "release"}};
+        eng->rebuild();
+        mon->midi(msg(0x642890));
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x002890));
+        QCOMPARE(ran(), 1);
+        // a control: up to 64 and back again
+        m.triggers[0].p = QJsonObject{{"kind", "cc"}, {"number", 20}, {"channel", 0}, {"cc", "up"}, {"value", 64}};
+        eng->rebuild();
+        mon->midi(msg(0x0014B0));
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x7F14B0));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x6414B0));  // still up there
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x0014B0));
+        mon->midi(msg(0x7F14B0));
+        QCOMPARE(ran(), 1);
+        // a knob: every move
+        m.triggers[0].p = QJsonObject{{"kind", "cc"}, {"number", 21}, {"channel", 0}, {"cc", "any"}, {"value", 64}};
+        eng->rebuild();
+        mon->midi(msg(0x0A15B0));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x0B15B0));
+        QCOMPARE(ran(), 1);
+        mon->midi(msg(0x0B15B0));  // the same again isn't a move
+        QCOMPARE(ran(), 0);
+        // down below a value
+        m.triggers[0].p = QJsonObject{{"kind", "cc"}, {"number", 22}, {"channel", 0}, {"cc", "down"}, {"value", 30}};
+        eng->rebuild();
+        mon->midi(msg(0x5016B0));
+        mon->midi(msg(0x1416B0));
+        mon->midi(msg(0x0A16B0));
+        QCOMPARE(ran(), 1);
+        // a program change
+        m.triggers[0].p = QJsonObject{{"kind", "program"}, {"number", 5}, {"channel", 0}};
+        eng->rebuild();
+        mon->midi(msg(0x04C0));
+        QCOMPARE(ran(), 0);
+        mon->midi(msg(0x05C0));
+        QCOMPARE(ran(), 1);
+        // while a control is being chosen, nothing starts
+        Midi::Hub::get().learning(true);
+        mon->midi(msg(0x05C0));
+        QCOMPARE(ran(), 0);
+        Midi::Hub::get().learning(false);
+        QCOMPARE(triggerDefs().summary(QStringLiteral("midi"), {{"kind", "note"}, {"number", 36}, {"channel", 10}, {"device", "LPD8"}}, lib), QStringLiteral("note 36, channel 10 on LPD8"));
+        QCOMPARE(triggerDefs().summary(QStringLiteral("midi"), {{"kind", "cc"}, {"number", 7}, {"cc", "up"}, {"value", 64}}, lib), QStringLiteral("control 7 up to 64"));
+        QCOMPARE(triggerDefs().summary(QStringLiteral("midi"), {{"kind", "note"}, {"number", 40}, {"event", "release"}}, lib), QStringLiteral("note 40 let go"));
+        QVERIFY(!Midi::Hub::get().learning());
     }
 };
 

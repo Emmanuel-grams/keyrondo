@@ -93,17 +93,13 @@ struct Asker {
 };
 
 PickedElement from(const Uia::Info &i, quintptr window) {
+    const Uia::Named n = Uia::nameFor(i, window);
     PickedElement p;
     p.ok = true;
-    const Win::Info w = Win::info(window);
-    p.win = Win::specFor(w);
-    p.type = i.type == QLatin1String("Custom") ? QString() : i.type;
-    static const QRegularExpression numbers(QStringLiteral("^\\d+$|^[0-9a-f-]{20,}$|:\\d+|_\\d{4,}"), QRegularExpression::CaseInsensitiveOption);
-    const bool stable = !i.id.isEmpty() && !numbers.match(i.id).hasMatch();
-    const bool box = i.type == QLatin1String("Edit") || i.type == QLatin1String("Document") || i.type == QLatin1String("ComboBox");
-    if (stable && (box || i.name.trimmed().isEmpty() || i.name.size() > 60)) p.id = i.id;
-    else if (!i.name.trimmed().isEmpty()) p.name = i.name.left(120);
-    else p.id = i.id;
+    p.win = n.win;
+    p.name = n.name;
+    p.type = n.type;
+    p.id = n.id;
     return p;
 }
 

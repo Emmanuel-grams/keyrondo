@@ -25,6 +25,9 @@
 #include "ui/access.h"
 #include "ui/keypick.h"
 #include "ui/theme.h"
+#include "ui/gesture.h"
+#include "ui/midilearn.h"
+#include "core/gesture.h"
 #include "auto/script.h"
 #include "auto/store.h"
 #include "ui/autopages.h"
@@ -283,7 +286,7 @@ void Form::setDef(const Def *d, const QJsonObject &values) {
         auto *box = new QWidget;
         const bool wide = p.type == PT::Lines || p.type == PT::Code || p.type == PT::Cond || p.type == PT::Func || p.type == PT::Image || p.type == PT::Expr || p.type == PT::Window || p.type == PT::Exe || p.type == PT::File ||
                           p.type == PT::SaveFile || p.type == PT::Folder || p.type == PT::Text || p.type == PT::WebEl;
-        if (p.type == PT::Pick) {
+        if (p.type == PT::Pick || p.type == PT::Midi) {
             auto *l = new QVBoxLayout(box);
             l->setContentsMargins(0, 0, 0, 0);
             l->addWidget(field);
@@ -365,6 +368,29 @@ QWidget *Form::make(const Param &p) {
             o["name"] = e.name;
             o["type"] = e.type;
             o["id"] = e.id;
+            setDef(m_def, o);
+            emit changed(m_values);
+        });
+        return b;
+    }
+    case PT::Midi: {
+        auto *b = new QPushButton(QStringLiteral("Press it on the controller…"));
+        b->setIcon(Theme::icon(QStringLiteral("music"), 14));
+        connect(b, &QPushButton::clicked, this, [this] {
+            MidiLearn l(window());
+            if (l.exec() != QDialog::Accepted) return;
+            const Midi::Msg m = l.got();
+            QJsonObject o = m_values;
+            o["kind"] = m.kind == 0xB0 ? QStringLiteral("cc") : m.kind == 0xC0 ? QStringLiteral("program") : QStringLiteral("note");
+            o["number"] = m.number;
+            o["channel"] = m.channel;
+            if (m.kind == 0xB0) {
+                // a button that sends 127 and 0 goes up to 64; a knob or fader runs as it moves
+                const bool knob = m.value > 0 && m.value < 127;
+                o["cc"] = knob ? QStringLiteral("any") : QStringLiteral("up");
+                o["value"] = 64;
+            }
+            o["device"] = m.device;
             setDef(m_def, o);
             emit changed(m_values);
         });
@@ -564,6 +590,32 @@ QWidget *Form::make(const Param &p) {
             set(id, e->text());
         });
         return row({e, b});
+    }
+    case PT::Gesture: {
+        auto *e = new QLineEdit(v.toString());
+        e->setPlaceholderText(QStringLiteral("L D R"));
+        auto *shown = Theme::dim(Gesture::arrows(Gesture::parse(v.toString())));
+        shown->setMinimumWidth(60);
+        const auto check = [e, shown] {
+            const QStringList s = Gesture::parse(e->text());
+            shown->setText(Gesture::arrows(s));
+            setBad(e, s.isEmpty());
+        };
+        check();
+        connect(e, &QLineEdit::textEdited, this, [this, id, check](const QString &s) {
+            check();
+            set(id, s.trimmed());
+        });
+        auto *b = new QPushButton(QStringLiteral("Draw…"));
+        b->setIcon(Theme::icon(QStringLiteral("gesture"), 14));
+        connect(b, &QPushButton::clicked, this, [this, e, id, check] {
+            GesturePad pad(e->text(), window());
+            if (pad.exec() != QDialog::Accepted || pad.shape().isEmpty()) return;
+            e->setText(pad.shape());
+            check();
+            set(id, pad.shape());
+        });
+        return row({e, shown, b});
     }
     case PT::Color: {
         auto *e = new QLineEdit(v.toString());

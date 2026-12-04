@@ -6,6 +6,7 @@
 #include "auto/autodefs.h"
 #include "auto/com.h"
 #include "auto/exprlib.h"
+#include "auto/imap.h"
 #include "auto/smtp.h"
 #include "auto/store.h"
 
@@ -152,7 +153,72 @@ void deliver(Run &run, J p, const Com::Obj &m) {
 
 // Outlook's way of writing a date in a filter
 QString when(const QDateTime &d) { return QLocale().toString(d.date(), QLocale::ShortFormat) + QLatin1Char(' ') + d.toString(QStringLiteral("hh:mm")); }
+
+// ---- any mail server (IMAP)
+void login(Imap::Server *s) {
+    if (s->entry.trimmed().isEmpty()) throw RunError{QStringLiteral("choose the password for %1 (Data page, Passwords)").arg(s->host)};
+    Vault::Entry x;
+    if (!Vault::get(s->entry, &x)) throw RunError{QStringLiteral("there's no password “%1” (Data page, Passwords)").arg(s->entry)};
+    if (x.user.trimmed().isEmpty()) throw RunError{QStringLiteral("the password “%1” has no user name: the mail server needs that too, mostly the mail address").arg(s->entry)};
+    s->user = x.user.trimmed();
+    s->secret = x.secret;
+}
+
+Imap::Server serverOf(Run &run, J p) {
+    Imap::Server s;
+    s.host = run.text(p, "host").trimmed();
+    s.port = qBound(1, run.integer(p, "port", 993), 65535);
+    s.security = run.raw(p, "security").isEmpty() ? QStringLiteral("tls") : run.raw(p, "security");
+    s.entry = run.raw(p, "entry");
+    login(&s);
+    return s;
+}
+
+// one login a run, for each server and user
+struct ImapLink : Resource {
+    std::unique_ptr<Imap::Session> s;
+};
+Imap::Session &session(Run &run, const Imap::Server &sv) {
+    const QString key = QStringLiteral("imap:%1:%2:%3").arg(sv.host.toLower()).arg(sv.port).arg(sv.user.toLower());
+    if (auto r = run.resource<ImapLink>(key)) return *r->s;
+    auto r = std::make_shared<ImapLink>();
+    r->s = std::make_unique<Imap::Session>([&run] { return !run.stopped(); });
+    const QString e = r->s->open(sv);
+    run.check();
+    if (!e.isEmpty()) throw RunError{e};
+    run.keep(key, r);
+    return *r->s;
+}
+
+// a row of "Read mails from a mail server", or its Id: where the mail is
+Imap::Where whereOf(Run &run, J p) {
+    const QVariant v = A::value(run, p, "mail");
+    QString id = v.typeId() == QMetaType::QVariantMap ? QString() : Expr::toStr(v);
+    const QVariantMap row = v.toMap();
+    for (auto i = row.begin(); i != row.end(); ++i)
+        if (i.key().compare(QLatin1String("id"), Qt::CaseInsensitive) == 0) id = Expr::toStr(i.value());
+    Imap::Where w;
+    if (!Imap::parseId(id, &w)) throw RunError{QStringLiteral("which mail? It takes a row of “Read mails from a mail server”, or its Id")};
+    login(&w.server);
+    return w;
+}
+
+// the mail itself, in its folder, as it is now
+Imap::Mail opened(Run &run, Imap::Session &s, const Imap::Where &w, bool write) {
+    if (const QString e = s.select(w.folder, write); !e.isEmpty()) throw RunError{e};
+    if (w.validity && s.validity() && w.validity != s.validity()) throw RunError{QStringLiteral("the folder “%1” was made anew on the server: read the mails again").arg(w.folder)};
+    QVector<Imap::Mail> ms;
+    if (const QString e = s.fetch({w.uid}, false, &ms); !e.isEmpty()) throw RunError{e};
+    run.check();
+    if (ms.isEmpty()) throw RunError{QStringLiteral("the mail isn't in “%1” any more").arg(w.folder)};
+    return ms.first();
+}
 }  // namespace
+
+Params A::imapServer() {
+    return {text("host", "Server", "imap.example.com").hint("imap.gmail.com, imap.mail.yahoo.com, imap.gmx.net…"), num("port", "Port", 993).range(1, 65535),
+            choice("security", "Encryption", {{"tls", "TLS (993)"}, {"starttls", "STARTTLS (143)"}, {"none", "None (only on this PC)"}}), of(PT::VaultRef, "entry", "Password").hint("The user name (mostly the mail address) and password, from the vault")};
+}
 
 void D::mailActions(Registry &r) {
     Adder add(r, "Outlook", "mail");
@@ -388,4 +454,118 @@ void D::mailActions(Registry &r) {
             if (!err.isEmpty()) throw RunError{err};
         },
         "Straight to a mail server, with a password from the vault");
+
+    any("im.read", "Read mails from a mail server",
+        A::imapServer() + Params{text("folder", "Folder", "Inbox").hint("Inbox, Sent, Archive/2026…"), check("unread", "Only unread ones", true), text("from", "From contains"), text("subject", "Subject contains"), text("text", "Text contains"), check("attach", "Only with attachments"),
+                                 num("days", "Of the last", 7).sfx("days").hint("0: all"), num("max", "At most", 50).range(1, 10000), check("body", "With their text", true), check("mark", "Mark them as read"), A::var("Store them in", "mails")},
+        [](J p, LibP) { return QStringLiteral("%1 = mails in %2 on %3").arg(D::str(p, "var"), D::str(p, "folder"), D::str(p, "host")); },
+        [](Run &run, const Action &a) {
+            const Imap::Server sv = serverOf(run, a.p);
+            Imap::Session &s = session(run, sv);
+            const QString f = s.folder(run.text(a.p, "folder"));
+            const bool mark = run.flag(a.p, "mark"), unread = run.flag(a.p, "unread");
+            if (const QString e = s.select(f, mark); !e.isEmpty()) throw RunError{e};
+            const QString from = run.text(a.p, "from").trimmed(), sub = run.text(a.p, "subject").trimmed(), txt = run.text(a.p, "text").trimmed();
+            const double days = run.num(a.p, "days");
+            const QDateTime after = days > 0 ? QDateTime::currentDateTime().addSecs(-qint64(days * 86400)) : QDateTime();
+            Imap::Session::Search q;
+            q.unread = unread;
+            if (after.isValid()) q.since = after.date();
+            q.from = from;
+            q.subject = sub;
+            q.text = txt;
+            QString err;
+            QVector<quint32> uids = s.search(q, &err);
+            if (!err.isEmpty()) throw RunError{err};
+            std::reverse(uids.begin(), uids.end());  // the newest first
+            const int most = qBound(1, run.integer(a.p, "max", 50), 10000);
+            const bool body = run.flag(a.p, "body");
+            Table t;
+            t.cols = MAIL;
+            QVector<quint32> marked;
+            for (int i = 0; i < uids.size() && t.rows.size() < most; i += 50) {
+                run.check();
+                QVector<Imap::Mail> ms;
+                if (const QString e = s.fetch(uids.mid(i, 50), body || !txt.isEmpty(), &ms); !e.isEmpty()) throw RunError{e};
+                std::sort(ms.begin(), ms.end(), [](const Imap::Mail &x, const Imap::Mail &y) { return x.uid > y.uid; });
+                for (const Imap::Mail &m : std::as_const(ms)) {
+                    if (t.rows.size() >= most) break;
+                    // the server looked already; this also covers letters it can't look for
+                    if (unread && !m.unread) continue;
+                    if (after.isValid() && m.received.isValid() && m.received < after) continue;
+                    if (!from.isEmpty() && !m.from.contains(from, Qt::CaseInsensitive) && !m.address.contains(from, Qt::CaseInsensitive)) continue;
+                    if (!sub.isEmpty() && !m.subject.contains(sub, Qt::CaseInsensitive)) continue;
+                    if (!txt.isEmpty() && !m.text.contains(txt, Qt::CaseInsensitive) && !m.subject.contains(txt, Qt::CaseInsensitive)) continue;
+                    const QStringList fs = m.files();
+                    if (run.flag(a.p, "attach") && fs.isEmpty()) continue;
+                    t.rows.append({m.id(sv), m.from, m.address, m.to, m.subject, m.received, m.unread, fs.join(QStringLiteral("; ")), m.keywords, body ? m.text : QString()});
+                    if (mark && m.unread) marked << m.uid;
+                }
+            }
+            for (const quint32 u : std::as_const(marked))
+                if (const QString e = s.flag(u, QStringLiteral("\\Seen"), true); !e.isEmpty()) throw RunError{e};
+            A::store(run, a.p, "var", t.toVariant());
+        },
+        "Without Outlook, from any mail server (IMAP). As a table, like Outlook's: Id, From, Address, To, Subject, Received, Unread, Files, Categories, Body. Gmail, Yahoo and iCloud take an app password; Outlook.com doesn't let programs in this way");
+    any("im.files", "Save attachments of a mail on a mail server",
+        {of(PT::Expr, "mail", "Mail", QStringLiteral("mail")).hint("A row of “Read mails from a mail server”, such as mail in a loop, or its Id"), of(PT::Folder, "folder", "Into"),
+         text("filter", "Only", "*.pdf;*.xlsx").hint("Empty: all. Pictures in a signature are left out"), text("name", "Named", "{name}").hint("{name}: as it's called. {date}, {from}"),
+         choice("if", "If there is one already", {{"number", "Add a number"}, {"skip", "Leave it"}, {"over", "Replace it"}}), A::var("Store the files in", "files")},
+        [](J p, LibP) { return QStringLiteral("%1 = attachments → %2").arg(D::str(p, "var"), D::file(p, "folder")); },
+        [](Run &run, const Action &a) {
+            const Imap::Where w = whereOf(run, a.p);
+            Imap::Session &s = session(run, w.server);
+            const Imap::Mail m = opened(run, s, w, false);
+            const QString dir = A::path(run, a.p, "folder");
+            QDir().mkpath(dir);
+            const QStringList pats = run.text(a.p, "filter").split(QRegularExpression(QStringLiteral("[;,\\s]+")), Qt::SkipEmptyParts);
+            QVariantList saved;
+            for (const Imap::Part &pt : m.parts) {
+                if (!pt.attachment()) continue;
+                bool ok = pats.isEmpty();
+                for (const QString &x : pats) ok |= QRegularExpression(QRegularExpression::wildcardToRegularExpression(x), QRegularExpression::CaseInsensitiveOption).match(pt.name).hasMatch();
+                if (!ok) continue;
+                QString pat = run.raw(a.p, "name");
+                if (pat.trimmed().isEmpty()) pat = QStringLiteral("{name}");
+                run.setVar(QStringLiteral("name"), QFileInfo(pt.name).completeBaseName());
+                run.setVar(QStringLiteral("date"), m.received.toString(QStringLiteral("yyyy-MM-dd")));
+                run.setVar(QStringLiteral("from"), m.from);
+                const QString base = ExprLib::safeName(Expr::interpolate(pat, run)), ext = QFileInfo(pt.name).suffix();
+                const auto full = [&](const QString &b) { return QDir::toNativeSeparators(dir + QLatin1Char('/') + b + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext)); };
+                QString f = full(base);
+                const QString how2 = run.raw(a.p, "if");
+                if (QFileInfo::exists(f) && how2 == QLatin1String("skip")) {
+                    saved << f;
+                    continue;
+                }
+                for (int k = 2; QFileInfo::exists(f) && how2 != QLatin1String("over"); ++k) f = full(QStringLiteral("%1 (%2)").arg(base).arg(k));
+                QByteArray data;
+                if (const QString e = s.part(m.uid, pt, &data); !e.isEmpty()) throw RunError{e};
+                QFile out(f);
+                if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size()) throw RunError{QStringLiteral("%1 can't be written").arg(f)};
+                saved << f;
+            }
+            A::store(run, a.p, "var", saved);
+        });
+    any("im.change", "Move or mark a mail on a mail server",
+        {of(PT::Expr, "mail", "Mail", QStringLiteral("mail")).hint("A row of “Read mails from a mail server”, such as mail in a loop, or its Id"),
+         choice("do", "Do", {{"read", "Mark as read"}, {"unread", "Mark as unread"}, {"flag", "Flag it"}, {"unflag", "Take the flag away"}, {"move", "Move it"}, {"copy", "Copy it"}, {"category", "Give it a keyword"}, {"delete", "Delete it (to the trash)"}}),
+         text("folder", "Folder", "Archive").when("do=move|copy"), text("category", "Keyword").when("do=category")},
+        [](J p, LibP) { return QStringLiteral("%1: %2").arg(D::str(p, "mail"), D::pick(actionDefs(), "im.change", p, "do").toLower()); },
+        [](Run &run, const Action &a) {
+            const Imap::Where w = whereOf(run, a.p);
+            Imap::Session &s = session(run, w.server);
+            const Imap::Mail m = opened(run, s, w, true);
+            const QString k = run.raw(a.p, "do");
+            QString e;
+            if (k == QLatin1String("read") || k == QLatin1String("unread")) e = s.flag(m.uid, QStringLiteral("\\Seen"), k == QLatin1String("read"));
+            else if (k == QLatin1String("flag") || k == QLatin1String("unflag")) e = s.flag(m.uid, QStringLiteral("\\Flagged"), k == QLatin1String("flag"));
+            else if (k == QLatin1String("category")) e = s.flag(m.uid, run.text(a.p, "category"), true);
+            else if (k == QLatin1String("move") || k == QLatin1String("copy")) {
+                const QString to = s.folder(run.text(a.p, "folder"));
+                if (!s.folders().contains(to)) throw RunError{QStringLiteral("%1 has no folder “%2”").arg(w.server.host, run.text(a.p, "folder"))};
+                e = s.copy(m.uid, to, k == QLatin1String("move"));
+            } else if (k == QLatin1String("delete")) e = s.remove(m.uid);
+            if (!e.isEmpty()) throw RunError{e};
+        });
 }

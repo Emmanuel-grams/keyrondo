@@ -9,10 +9,14 @@
 #include <QScreen>
 
 #include "auto/com.h"
+#include "auto/imap.h"
+#include "auto/store.h"
 #include "auto/table.h"
 #include "auto/webhook.h"
 #include "engine/engine.h"
+#include "engine/midi.h"
 #include "engine/screen.h"
+#include "engine/voice.h"
 #include "engine/winutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -44,9 +48,14 @@ Monitors::Monitors(Engine *e) : QObject(e), m_e(e), m_screenLock(new QMutex) {
     connect(&m_hookCheck, &QTimer::timeout, this, [this] {
         if (!m_e->blocked()) m_e->hook().reinstall();
     });
+    m_midiRefresh.setSingleShot(true);
+    m_midiRefresh.setInterval(600);  // one device sends several messages
+    connect(&m_midiRefresh, &QTimer::timeout, this, &Monitors::midiDevicesChanged);
 }
 
 Monitors::~Monitors() {
+    if (m_midiId) Midi::Hub::get().stop(m_midiId);  // after it, nothing more comes from the controllers
+    m_voice.reset();
     m_quit = true;
     if (m_screen.joinable()) m_screen.join();
     if (m_mail.joinable()) m_mail.join();
@@ -185,8 +194,8 @@ void Monitors::rebuild() {
     QHash<QString, Item> old;
     for (const Item &i : std::as_const(m_items)) old.insert(i.t.id, i);
     m_items.clear();
-    QVector<Item> screen, mails;
-    bool time = false, scanIt = false, hooks = false;
+    QVector<Item> screen, mails, voices;
+    bool time = false, scanIt = false, hooks = false, midis = false;
     QStringList watch;
     const QDateTime now = QDateTime::currentDateTime();
     const QString active = m_e->profileId();
@@ -215,7 +224,7 @@ void Monitors::rebuild() {
                     if (!known && m_started) remember(i, now);
                 }
             } else if (k == QLatin1String("hook")) hooks = true;
-            else if (k == QLatin1String("mail")) mails.append(i);
+            else if (k == QLatin1String("mail") || k == QLatin1String("imap")) mails.append(i);
             else if (k == QLatin1String("after")) continue;  // the engine does that
             else if (k == QLatin1String("every")) {
                 time = true;
@@ -232,9 +241,15 @@ void Monitors::rebuild() {
                 watch << t.p.value("path").toString();
                 if (!same) i.files = listing(i);
             } else if (k == QLatin1String("pixel") || k == QLatin1String("image")) screen.append(i);
+            else if (k == QLatin1String("voice")) voices.append(i);
+            else if (k == QLatin1String("midi")) midis = true;
             m_items.append(i);
         }
     }
+    m_phrases.clear();  // what can be heard, also before anything listens (tests)
+    for (const Item &i : std::as_const(voices))
+        for (const QString &l : i.t.p.value("say").toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+            if (!l.simplified().isEmpty()) m_phrases.append({l.simplified(), i});
     if (!m_started) return;
     m_pids.clear();  // the list of games may be another one now
     checkGames();
@@ -244,8 +259,12 @@ void Monitors::rebuild() {
         m_scan.stop();
         m_wantScreen = false;
         m_wantMail = false;
+        startVoice({});
+        startMidi(false);
         return;
     }
+    startVoice(voices);
+    startMidi(midis);
     bool fast = false;
     for (const Item &i : std::as_const(m_items))
         if (i.t.kind == QLatin1String("every") && everyMs(i.t.p) < 2000) fast = true;
@@ -282,6 +301,134 @@ void Monitors::rebuild() {
     }
     m_wantScreen = !screen.isEmpty();
     if (m_wantScreen && !m_screen.joinable()) m_screen = std::thread([this] { screenWorker(); });
+}
+
+// Spoken commands: the microphone is only listened to while some trigger wants it.
+void Monitors::startVoice(const QVector<Item> &items) {
+    QStringList words;
+    if (!items.isEmpty() && m_e->library()->setting(QStringLiteral("voiceOn"), true).toBool())
+        for (const auto &p : std::as_const(m_phrases)) words << p.first;
+    const QString key = m_e->library()->setting(QStringLiteral("voiceKey")).toString();
+    if (m_voice && m_voice->running() && m_voice->phrases() == words && key == m_voiceKey) return;
+    m_voiceKey = key;
+    if (m_voice) m_voice->stop();
+    if (words.isEmpty()) {
+        m_voice.reset();
+        m_voiceState.clear();
+        return;
+    }
+    if (!m_voice) m_voice = std::make_unique<VoiceListener>();
+    int vk = 0;
+    if (const Keys::Code c = Keys::fromName(key)) {
+        static const int mouseVk[] = {0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+        vk = Keys::kind(c) == Keys::Mouse ? (Keys::vk(c) < 6 ? mouseVk[Keys::vk(c)] : 0) : int(Keys::vk(c));
+    }
+    const QString err = m_voice->start(words, [this](int index, double sure, const QString &) {
+        QMetaObject::invokeMethod(this, [this, index, sure] {
+            if (index < m_phrases.size()) heard(m_phrases[index].first, sure);
+        }, Qt::QueuedConnection);
+    }, vk);
+    m_voiceState = err.isEmpty() ? QStringLiteral("Listening for %1 %2%3").arg(words.size()).arg(words.size() == 1 ? QStringLiteral("phrase") : QStringLiteral("phrases"), vk ? QStringLiteral(" while %1 is held").arg(key) : QString())
+                                 : QStringLiteral("Spoken commands don't work: ") + err;
+    if (!err.isEmpty()) m_e->log(QStringLiteral("error"), m_voiceState, nullptr);
+}
+
+// MIDI controllers: their inputs are held open only while some trigger wants them (no other program can have them then).
+void Monitors::startMidi(bool want) {
+    Midi::Hub &h = Midi::Hub::get();
+    if (want && !m_midiId) {
+        m_midiId = h.listen([this](const Midi::Msg &m) { QMetaObject::invokeMethod(this, [this, m] { midi(m); }, Qt::QueuedConnection); });
+        m_midiDevices = h.devices();
+        const QStringList failed = h.failed();
+        if (!failed.isEmpty())
+            m_e->log(QStringLiteral("error"), QStringLiteral("“%1” is in use by another program: its MIDI triggers work once that program lets go of it").arg(failed.join(QStringLiteral("”, “"))), nullptr);
+    } else if (!want && m_midiId) {
+        h.stop(m_midiId);
+        m_midiId = 0;
+        m_ccLast.clear();
+        for (Item &i : m_items)  // what's held is let go
+            if (i.t.kind == QLatin1String("midi") && i.state) {
+                i.state = false;
+                m_e->trigger(i.macroId, i.t.id, false, {}, {});
+            }
+    }
+}
+
+void Monitors::midiDevicesChanged() {
+    if (!m_midiId) return;
+    const QStringList now = Midi::Hub::get().devices();
+    if (now == m_midiDevices) return;
+    m_midiDevices = now;
+    Midi::Hub::get().refresh();
+}
+
+static int intOf(const QJsonObject &p, const char *key, int def) {
+    const QJsonValue v = p.value(QLatin1String(key));
+    if (v.isUndefined() || v.isNull()) return def;
+    bool ok = false;
+    const int n = qRound(v.toVariant().toDouble(&ok));
+    return ok ? n : def;
+}
+
+void Monitors::midi(const Midi::Msg &m) {
+    if (Midi::Hub::get().learning()) return;  // a control is being chosen
+    int before = -1;
+    if (m.kind == 0xB0) {
+        const QString key = QStringLiteral("%1|%2|%3").arg(m.device).arg(m.channel).arg(m.number);
+        before = m_ccLast.value(key, -1);
+        m_ccLast.insert(key, m.value);
+    }
+    QVector<Item> downs, ups, both;
+    for (Item &i : m_items) {
+        if (i.t.kind != QLatin1String("midi")) continue;
+        const QJsonObject &p = i.t.p;
+        const QString k = p.value("kind").toString(QStringLiteral("note")), dev = p.value("device").toString().trimmed();
+        const int ch = intOf(p, "channel", 0);
+        if (intOf(p, "number", 36) != m.number || (ch > 0 && ch != m.channel) || (!dev.isEmpty() && !m.device.contains(dev, Qt::CaseInsensitive))) continue;
+        if (k == QLatin1String("program")) {
+            if (m.kind == 0xC0) both << i;
+        } else if (k == QLatin1String("cc")) {
+            if (m.kind != 0xB0) continue;
+            const int v = intOf(p, "value", 64);
+            const QString c = p.value("cc").toString(QStringLiteral("up"));
+            if (c == QLatin1String("any")) {
+                if (m.value != before) both << i;
+            } else if (c == QLatin1String("down")) {
+                if (m.value < v && (before < 0 || before >= v)) both << i;
+            } else if (m.value >= v && !i.state) {  // up: held while it stays up there
+                i.state = true;
+                downs << i;
+            } else if (m.value < v && i.state) {
+                i.state = false;
+                ups << i;
+            }
+        } else if (m.kind == 0x90 || m.kind == 0x80) {
+            const bool onRelease = p.value("event").toString() == QLatin1String("release");
+            if (m.press() && !onRelease && !i.state) {  // held while the key is
+                i.state = true;
+                downs << i;
+            } else if (m.release() && onRelease) both << i;
+            else if (m.release() && i.state) {
+                i.state = false;
+                ups << i;
+            }
+        }
+    }
+    const QVariantMap vars{{QStringLiteral("value"), m.value}, {QStringLiteral("number"), m.number}, {QStringLiteral("channel"), m.channel}, {QStringLiteral("device"), m.device}};
+    for (const Item &i : std::as_const(ups)) m_e->trigger(i.macroId, i.t.id, false, {}, {});
+    for (const Item &i : std::as_const(downs)) {
+        if (m_e->suspended() || m_e->blocked()) continue;
+        m_e->trigger(i.macroId, i.t.id, true, triggerDefs().summary(i.t.kind, i.t.p, m_e->library()), {}, nullptr, vars);
+    }
+    for (const Item &i : std::as_const(both)) fire(i, vars);
+}
+
+void Monitors::heard(const QString &phrase, double sure) {
+    for (const auto &p : std::as_const(m_phrases))
+        if (p.first.compare(phrase, Qt::CaseInsensitive) == 0) {
+            fire(p.second, {{QStringLiteral("heard"), p.first}, {QStringLiteral("sure"), qRound(sure * 100)}});
+            return;
+        }
 }
 
 void Monitors::fire(const Item &i, const QVariantMap &vars) {
@@ -471,6 +618,7 @@ bool Monitors::nativeEventFilter(const QByteArray &, void *message, qintptr *) {
             session(QStringLiteral("wake"));
         } else if (m->wParam == PBT_APMSUSPEND) session(QStringLiteral("sleep"));
     } else if (m->message == WM_DEVICECHANGE && m->wParam == DBT_DEVNODES_CHANGED) {
+        if (m_midiId) m_midiRefresh.start();
         for (Item &i : m_items)
             if (i.t.kind == QLatin1String("device") && i.t.p.value("device").toString().isEmpty()) {
                 const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -529,26 +677,32 @@ void Monitors::screenWorker() {
 // New mails in Outlook, as long as it's open. It is never opened for that.
 void Monitors::mailWorker() {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    QVector<Item> items;
+    QVector<Item> items, servers;
     int gen = -1;
     QDateTime since = QDateTime::currentDateTime();
     qint64 next = 0;
     QSet<QString> told;
+    QHash<QString, MailBox> boxes;
     while (!m_quit) {
         Sleep(250);
         if (!m_wantMail) {
             since = QDateTime::currentDateTime();
+            boxes.clear();
             continue;
         }
         {
             QMutexLocker l(m_screenLock);
             if (gen != m_mailGen) {
                 gen = m_mailGen;
-                items = m_mailItems;
+                items.clear();
+                servers.clear();
+                for (const Item &i : std::as_const(m_mailItems)) (i.t.kind == QLatin1String("imap") ? servers : items).append(i);
                 next = 0;
+                for (MailBox &b : boxes) b.due = 0;
             }
         }
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (!servers.isEmpty()) mailServers(servers, &boxes, now);
         if (now < next || items.isEmpty()) continue;
         int every = 86400;
         for (const Item &i : std::as_const(items)) every = qMin(every, qBound(15, i.t.p.value("every").toVariant().toInt(), 86400));
@@ -584,11 +738,76 @@ void Monitors::mailWorker() {
     CoUninitialize();
 }
 
+// New mail on mail servers (IMAP): each folder looked at on its own time; one login a look.
+void Monitors::mailServers(const QVector<Item> &items, QHash<QString, MailBox> *boxes, qint64 now) {
+    QVector<QPair<QString, QVector<QJsonObject>>> groups;
+    QVector<QVector<Item>> whose;
+    for (const Item &i : items) {
+        const QJsonObject &p = i.t.p;
+        const QString key = QStringLiteral("%1|%2|%3|%4|%5").arg(p.value("host").toString().trimmed().toLower(), p.value("port").toVariant().toString(), p.value("security").toString(), p.value("entry").toString(), p.value("folder").toString().trimmed().toLower());
+        int g = 0;
+        while (g < groups.size() && groups[g].first != key) ++g;
+        if (g == groups.size()) {
+            groups.append({key, {}});
+            whose.append(QVector<Item>());
+        }
+        groups[g].second.append(p);
+        whose[g].append(i);
+    }
+    const std::atomic<bool> &quit = m_quit;
+    for (int g = 0; g < groups.size() && !quit; ++g) {
+        MailBox &b = (*boxes)[groups[g].first];
+        if (now < b.due) continue;
+        int every = 86400;
+        for (const QJsonObject &p : groups[g].second) every = qMin(every, qBound(30, p.value("every").toVariant().toInt(), 86400));
+        b.due = now + qint64(every) * 1000;
+        const QJsonObject &p = groups[g].second.first();
+        Imap::Server sv;
+        sv.host = p.value("host").toString().trimmed();
+        sv.port = qBound(1, p.value("port").toVariant().toInt(), 65535);
+        sv.security = p.value("security").toString(QStringLiteral("tls"));
+        sv.entry = p.value("entry").toString();
+        QString err;
+        Vault::Entry x;
+        if (sv.entry.isEmpty() || !Vault::get(sv.entry, &x)) err = QStringLiteral("choose a password from the vault");
+        sv.user = x.user.trimmed();
+        sv.secret = x.secret;
+        if (err.isEmpty()) {
+            Imap::Session s([&quit] { return !quit; });
+            err = s.open(sv);
+            QVector<Imap::Mail> ms;
+            if (err.isEmpty()) err = b.watch.look(s, p.value("folder").toString(), &ms);
+            for (const Imap::Mail &m : std::as_const(ms)) {
+                const QStringList files = m.files();
+                for (int i = 0; i < groups[g].second.size(); ++i) {
+                    const QJsonObject &ip = groups[g].second[i];
+                    const QString f = ip.value("from").toString().trimmed(), sub = ip.value("subject").toString().trimmed();
+                    if (!f.isEmpty() && !m.from.contains(f, Qt::CaseInsensitive) && !m.address.contains(f, Qt::CaseInsensitive)) continue;
+                    if (!sub.isEmpty() && !m.subject.contains(sub, Qt::CaseInsensitive)) continue;
+                    if (ip.value("attach").toBool() && files.isEmpty()) continue;
+                    const Item it = whose[g][i];
+                    const QVariantMap mail{{QStringLiteral("Id"), m.id(sv)}, {QStringLiteral("From"), m.from}, {QStringLiteral("Address"), m.address}, {QStringLiteral("To"), m.to}, {QStringLiteral("Subject"), m.subject},
+                                           {QStringLiteral("Received"), m.received}, {QStringLiteral("Body"), m.text}, {QStringLiteral("Files"), files.join(QStringLiteral("; "))}, {QStringLiteral("Attachments"), double(files.size())}};
+                    QMetaObject::invokeMethod(this, [this, it, mail] { fire(it, {{QStringLiteral("mail"), mail}}); }, Qt::QueuedConnection);
+                }
+            }
+        }
+        if (err != b.error && !quit) {  // said once, not at every look
+            b.error = err;
+            if (!err.isEmpty()) {
+                const QString what = QStringLiteral("Mail on %1: %2").arg(sv.host, err);
+                QMetaObject::invokeMethod(this, [this, what] { m_e->log(QStringLiteral("error"), what, nullptr); }, Qt::QueuedConnection);
+            }
+        }
+    }
+}
+
 // Triggers for one keyboard, mouse or controller.
 void Monitors::devicesNow() {
     const QVector<Device> was = m_devices;
     m_devices = m_e->devices().list();
     if (!m_started) return;
+    if (m_midiId) m_midiRefresh.start();
     const auto there = [](const QVector<Device> &v, const QString &id) {
         for (const Device &d : v)
             if (d.is(id)) return true;

@@ -43,5 +43,11 @@ struct Node {
 };
 QVector<Node> tree(quintptr window, int most = 1500);
 bool at(QPoint p, Info *out, quintptr *window);       // what's there, for picking
+// How a macro finds it again: its window as a spec; its name, or its Automation ID where the name won't do.
+struct Named {
+    QString win, name, type, id;
+    bool ok() const { return !name.isEmpty() || !id.isEmpty(); }
+};
+Named nameFor(const Info &i, quintptr window);
 const QStringList &types();
 }  // namespace Uia

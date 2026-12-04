@@ -24,6 +24,7 @@
 #include "ui/motion.h"
 #include "ui/widgets.h"
 #include "ui/pages.h"
+#include "ui/palette.h"
 #include "ui/tools.h"
 #include "ui/popups.h"
 #include "ui/updatedialog.h"
@@ -156,9 +157,16 @@ private:
     Motion::Way m_way = Motion::Way::Up;         // how the next page comes
     Motion::TabLine *m_tabLine = nullptr;
     Toast *m_toast = nullptr;
+    CommandPalette *m_palette = nullptr;
+    std::unique_ptr<class GestureTrail> m_trail;  // the line of a mouse gesture on the screen
     bool m_intro = false;
+    bool m_newsLooked = false;                   // whether "What's new" is due was looked at, the first time the window showed
 public:
     Toast *toast() const { return m_toast; }
+    CommandPalette *palette() const { return m_palette; }
+    GestureTrail *trail() const { return m_trail.get(); }
+    void findAnything();                         // Ctrl+Shift+P, F1
+    QVector<PaletteItem> paletteItems();
     // a fresh start: the first time the window shows, its parts come up one after the other
     void setIntro(bool on) { m_intro = on; }
     void intro();

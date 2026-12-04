@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
+#include "engine/monitors.h"
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -484,7 +485,23 @@ SettingsDialog::SettingsDialog(FormContext *c, QWidget *parent) : QDialog(parent
     auto *v4 = new QVBoxLayout(g4);
     v4->addWidget(check("scanCodes", false, QStringLiteral("Send scan codes only (for a game that ignores keys)")));
     v4->addWidget(check("errorOsd", true, QStringLiteral("Show a message on screen when a macro fails")));
+    v4->addWidget(check("gestureTrail", true, QStringLiteral("Show the line of a mouse gesture while it's drawn")));
     l->addWidget(g4);
+    auto *gsp = new QGroupBox(QStringLiteral("Spoken commands"));
+    auto *fv = new QFormLayout(gsp);
+    QCheckBox *voiceOn = check("voiceOn", true, QStringLiteral("Listen for the spoken commands of macros and flows"));
+    voiceOn->setToolTip(QStringLiteral("Only while a macro or flow has a spoken command as its trigger. Windows' own speech recognition, on this PC"));
+    fv->addRow(voiceOn);
+    auto *voiceKey = new KeyField(c, false);
+    voiceKey->setValue(lib->setting(QStringLiteral("voiceKey")).toString());
+    voiceKey->setToolTip(QStringLiteral("Empty: always, while there's a spoken command"));
+    connect(voiceKey, &KeyField::changed, this, [lib](const QString &k) { lib->setSetting(QStringLiteral("voiceKey"), k); });
+    fv->addRow(QStringLiteral("Only while this key is held"), voiceKey);
+    const QString state = c->engine && c->engine->monitors() ? c->engine->monitors()->voiceState() : QString();
+    auto *said = Theme::dim(state.isEmpty() ? QStringLiteral("No macro or flow has a spoken command now; the microphone isn't used.") : state + QLatin1Char('.'), true);
+    said->setObjectName(QStringLiteral("voiceState"));
+    fv->addRow(said);
+    l->addWidget(gsp);
     auto *r = new QHBoxLayout;
     auto *gb = new QGroupBox(QStringLiteral("Games"));
     auto *gv = new QVBoxLayout(gb);

@@ -8,3 +8,8 @@ __pycache__/
 models/original/
 # notes from choosing the name
 brand/
+# EG Tessel stays out of the repository: the build reads it from the font project (EG_FONT_DIR in CMakeLists.txt)
+*.ttf
+*.otf
+*.woff
+*.woff2

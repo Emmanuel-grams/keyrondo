@@ -55,7 +55,7 @@ Keyrondo has more than 250 actions, about 170 of them made for this side. *Inser
 |---|---|
 | **Excel** (29) | open, create, take over what's open · read and write cells, tables, formulas · add rows under the right columns · find, replace, sort, filter, format, colour by value, merge · sheets · charts (also as a picture), pivot tables · run macros · PDF, print, protect · put many workbooks together |
 | **Word** (13), **PowerPoint** (8) | fill in templates, tables, pictures, bookmarks · read text and tables · save as docx, PDF and more · whole folders into PDFs · slides from data |
-| **Outlook** (10), **mail server** | write, read, search, answer, forward, move, mark, save attachments · calendar, tasks, contacts · or any SMTP server without Outlook |
+| **Outlook** (10), **mail server** | write, read, search, answer, forward, move, mark, save attachments · calendar, tasks, contacts · or without Outlook: send through any SMTP server; read, save attachments, move and mark on any IMAP server (Gmail, Yahoo, iCloud, GMX…; not Outlook.com, which needs a Microsoft sign-in) |
 | **Browser** (18) | Edge or Chrome with a profile of its own · click, fill in, whole forms by their labels, upload, download, tables over several pages, lists, JavaScript, pictures and PDFs of pages · elements by their text, label or selector; *Pick* finds them |
 | **Window elements** (11) | boxes, ticks, lists, menus, trees and tables of other programs, without moving the mouse · wait, read, take a picture of · *Pick an element…* points at them or shows the tree of a window |
 | **Tables, lists, records** (21) | make, filter, sort, group, join, compare, compute columns, remove duplicates, tidy, turn · as CSV, HTML, Markdown, JSON |
@@ -84,7 +84,7 @@ Number and text fields take expressions, with more than 120 functions: `sum(data
 ### What starts a flow
 
 A key, a time, working days, every other Thursday, the last working day of the month (made up for when the PC was off), a
-file that arrives, a mail in Outlook, a program or window, the clipboard, unlocking the PC, another flow that has ended or
+file that arrives, a mail in Outlook or on a mail server, a program or window, the clipboard, unlocking the PC, another flow that has ended or
 failed, or **a web address on this PC**: `http://127.0.0.1:48651/run/name?key=…` starts it, `&wait=1` gives its result back.
 It only answers this PC, and only with the key.
 

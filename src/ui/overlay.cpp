@@ -88,7 +88,7 @@ protected:
         label(p, QPointF(width() / 2.0 - 110, 18), QString::fromLatin1(hint) + QStringLiteral("   ·   Esc cancels"));
     }
     void label(QPainter &p, QPointF at, const QString &t) {
-        QFont f(QStringLiteral("Segoe UI"));
+        QFont f(Theme::family());
         f.setPixelSize(13);
         p.setFont(f);
         const QRectF r = QRectF(at, QSizeF(p.fontMetrics().horizontalAdvance(t) + 20, 26));

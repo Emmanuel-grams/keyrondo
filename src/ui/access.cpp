@@ -379,8 +379,8 @@ AccessDialog::AccessDialog(FormContext *c, QWidget *parent) : QDialog(parent), m
     combo(QStringLiteral("Colours"), {{"normal", QStringLiteral("Standard")}, {"easy", QStringLiteral("Easy to tell apart (no red against green)")}}, m_now.colors, [this](const QString &x) { m_now.colors = x, store(); });
     auto *font = new QFontComboBox;
     font->setFontFilters(QFontComboBox::ScalableFonts);
-    font->setCurrentFont(QFont(m_now.font.isEmpty() ? QStringLiteral("Segoe UI") : m_now.font));
-    connect(font, &QFontComboBox::currentFontChanged, this, [this](const QFont &x) { m_now.font = x.family() == QLatin1String("Segoe UI") ? QString() : x.family(), store(); });
+    font->setCurrentFont(QFont(m_now.font.isEmpty() ? Theme::standardFamily() : m_now.font));  // EG Tessel, unless another was chosen
+    connect(font, &QFontComboBox::currentFontChanged, this, [this](const QFont &x) { m_now.font = x.family() == Theme::standardFamily() ? QString() : x.family(), store(); });
     row(QStringLiteral("Font"), font);
     combo(QStringLiteral("Movement"), {{"windows", QStringLiteral("As in Windows")}, {"normal", QStringLiteral("Standard")}, {"less", QStringLiteral("Less: no moving playhead, no effects")}}, m_now.motion, [this](const QString &x) { m_now.motion = x, store(); });
     auto *ring = new QCheckBox(QStringLiteral("Thick frame around what has the focus"));

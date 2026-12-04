@@ -468,10 +468,14 @@ RecordDialog::RecordDialog(const RecordOptions &o, QWidget *parent, Engine *e) :
     auto *v3 = new QVBoxLayout(g3);
     m_simplify = new QCheckBox(QStringLiteral("Combine press and release into one action"));
     m_text = new QCheckBox(QStringLiteral("Turn typing into text"));
+    m_names = new QCheckBox(QStringLiteral("Click buttons and links by their name, wherever they are"));
+    m_names->setToolTip(QStringLiteral("Where Windows can tell what was clicked. Anything else stays a click on its place"));
     m_simplify->setChecked(o.simplify);
     m_text->setChecked(o.text);
+    m_names->setChecked(o.names);
     v3->addWidget(m_simplify);
     v3->addWidget(m_text);
+    v3->addWidget(m_names);
     l->addWidget(g3);
     l->addWidget(Theme::dim(QStringLiteral("Everything you type while recording ends up in the macro, passwords too."), true));
     auto *b = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -482,10 +486,12 @@ RecordDialog::RecordDialog(const RecordOptions &o, QWidget *parent, Engine *e) :
         m_fixed->setEnabled(m_delays->currentIndex() == 1);
         m_origin->setEnabled(m_moves->currentIndex() == 1 || m_moves->currentIndex() == 2);
         m_text->setEnabled(m_simplify->isChecked());
+        m_names->setEnabled(m_simplify->isChecked() && m_mouse->isChecked());
     };
     connect(m_delays, &QComboBox::currentIndexChanged, this, upd);
     connect(m_moves, &QComboBox::currentIndexChanged, this, upd);
     connect(m_simplify, &QCheckBox::toggled, this, upd);
+    connect(m_mouse, &QCheckBox::toggled, this, upd);
     upd();
 }
 
@@ -498,6 +504,7 @@ RecordOptions RecordDialog::options() const {
     o.countdown = m_count->value().toInt(3);
     o.simplify = m_simplify->isChecked();
     o.text = m_text->isChecked() && o.simplify;
+    o.names = m_names->isChecked() && o.simplify;
     o.keyboard = m_keys->isChecked();
     o.mouse = m_mouse->isChecked();
     o.frames = m_frames->isChecked();

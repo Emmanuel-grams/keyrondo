@@ -1188,7 +1188,10 @@ void MacroPage::poll() {
 
 // ---------------------------------------------------------------------------------------------- import/export
 void MacroPage::importFiles(QStringList files) {
-    if (files.isEmpty()) files = QFileDialog::getOpenFileNames(this, QStringLiteral("Import macros"), {}, QStringLiteral("Macros (*.keyrondo *.egmacro *.json *.xml);;Keyrondo (*.keyrondo *.egmacro *.json);;Razer Synapse (*.xml);;All files (*)"));
+    if (files.isEmpty())
+        files = QFileDialog::getOpenFileNames(this, QStringLiteral("Import macros"), {},
+                                              QStringLiteral("Macros (*.keyrondo *.egmacro *.json *.xml *.cueprofile *.rec *.db);;Keyrondo (*.keyrondo *.egmacro *.json);;Razer Synapse (*.xml);;"
+                                                             "Logitech G HUB (settings.db);;Corsair iCUE (*.cueprofile);;TinyTask (*.rec);;All files (*)"));
     QVector<Macro> all;
     QVector<Script> scripts;
     QStringList errors;
@@ -1200,9 +1203,16 @@ void MacroPage::importFiles(QStringList files) {
             continue;
         }
         const QByteArray b = file.read(64 << 20);
-        const bool xml = f.endsWith(QLatin1String(".xml"), Qt::CaseInsensitive) || b.trimmed().startsWith("<");
-        const auto ms = xml ? Interchange::fromSynapse(b, &err) : Library::importMacros(QJsonDocument::fromJson(b).object(), &err, &scripts);
+        // from other programs too: Razer Synapse, Logitech G HUB, Corsair iCUE, TinyTask
+        const QString kind = Interchange::kindOf(f, b);
+        QVector<Macro> ms;
+        if (kind == QLatin1String("synapse")) ms = Interchange::fromSynapse(b, &err);
+        else if (kind == QLatin1String("ghub")) ms = Interchange::fromGHub(f, &err);
+        else if (kind == QLatin1String("icue")) ms = Interchange::fromICue(b, &err);
+        else if (kind == QLatin1String("tinytask")) ms = Interchange::fromTinyTask(b, QFileInfo(f).completeBaseName(), &err);
+        else ms = Library::importMacros(QJsonDocument::fromJson(b).object(), &err, &scripts);
         if (ms.isEmpty()) errors << QStringLiteral("%1: %2").arg(QFileInfo(f).fileName(), err);
+        else if (!kind.isEmpty() && !err.isEmpty()) errors << QStringLiteral("%1: %2").arg(QFileInfo(f).fileName(), err);
         all += ms;
     }
     QStringList risky;
@@ -1226,6 +1236,16 @@ void MacroPage::importFiles(QStringList files) {
         emit status(QStringLiteral("%1 macros imported").arg(all.size()));
     }
     if (!errors.isEmpty()) QMessageBox::information(this, QStringLiteral("Import macros"), errors.join(QStringLiteral("\n\n")));
+}
+
+void MacroPage::importGHub() {
+    const QString path = Interchange::ghubSettings();
+    if (path.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Import from Logitech G HUB"),
+                                 QStringLiteral("Logitech G HUB's settings weren't found on this PC. If G HUB keeps them somewhere else, choose its settings.db with Import."));
+        return;
+    }
+    importFiles({path});
 }
 
 static bool writeFile(QWidget *w, const QString &path, const QByteArray &b) {

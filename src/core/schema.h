@@ -38,6 +38,8 @@ enum class PT {
     Cond,     // a Condition as an object
     Code,     // several lines, taken literally
     Func,     // a key function as an object
+    Gesture,  // directions of a mouse gesture, "L D R"; drawn or written
+    Midi,     // no value: a button that learns a control by pressing it on the MIDI controller
 };
 
 struct Param {

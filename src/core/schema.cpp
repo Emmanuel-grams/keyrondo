@@ -26,7 +26,7 @@ QJsonObject Registry::defaults(const QString &id) const {
             if (p.type == PT::Point) {
                 o[p.id + QLatin1Char('x')] = 0;
                 o[p.id + QLatin1Char('y')] = 0;
-            } else if (p.type == PT::Pick) continue;
+            } else if (p.type == PT::Pick || p.type == PT::Midi) continue;
             else if (!p.def.isUndefined() && !p.def.isNull()) o[p.id] = p.def;
         }
     return o;

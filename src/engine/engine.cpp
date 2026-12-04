@@ -1,5 +1,7 @@
 #include "engine/engine.h"
 
+#include "core/gesture.h"
+
 #include "engine/assistant.h"
 
 #include "auto/exprlib.h"
@@ -246,6 +248,14 @@ void Engine::rebuild() {
                 t->typingDevs |= !from.isEmpty();
                 if (!y.text.isEmpty()) s->typed.append(y);
             } else if (tr.kind == QLatin1String("corner")) t->moves = true;
+            else if (tr.kind == QLatin1String("gesture")) {
+                const Keys::Code b = Keys::fromName(tr.p.value("button").toString(QStringLiteral("RButton")));
+                const QStringList want = ::Gesture::parse(tr.p.value("shape").toString());
+                if (!b || Keys::kind(b) != Keys::Mouse || want.isEmpty()) continue;
+                s->gestures.append({m.id, tr.id, b, want});
+                t->gestures.insert(b);
+                t->mouse = true;
+            }
         }
     }
     bool limits = false;
@@ -1294,6 +1304,9 @@ void Engine::handle(const HookEvent &e) {
     case HookEvent::Raw:
         emit rawEvent(e);
         return;
+    case HookEvent::Gesture:
+        gesture(e);
+        return;
     case HookEvent::Flush:
         flush();
         return;
@@ -1302,6 +1315,47 @@ void Engine::handle(const HookEvent &e) {
         return;
     default: return;
     }
+}
+
+// On the dispatcher thread: the line, and at its end the gesture it is.
+void Engine::gesture(const HookEvent &e) {
+    const QPoint at(e.x, e.y);
+    if (e.index == 0) {
+        m_gesture = {QPointF(at)};
+        m_gestureShown = at;
+        emit gestureDrawn(0, at, {}, {});
+        return;
+    }
+    if (m_gesture.isEmpty()) return;
+    if (e.index == 1) {
+        m_gesture.append(QPointF(at));
+        if ((at - m_gestureShown).manhattanLength() >= 2) {  // a mouse reports a thousand times a second; a few pixels are enough to draw
+            m_gestureShown = at;
+            emit gestureDrawn(1, at, {}, {});
+        }
+        return;
+    }
+    if (e.index == 3) {
+        m_gesture.clear();
+        emit gestureDrawn(3, at, {}, {});
+        return;
+    }
+    m_gesture.append(QPointF(at));
+    const QVector<QPointF> line = m_gesture;
+    m_gesture.clear();
+    if (!m_lastSnap) return;
+    const double scale = qMax(1.0, double(GetDpiForSystem()) / 96);
+    for (const Snapshot::Gestured &g : std::as_const(m_lastSnap->gestures)) {
+        if (g.button != e.code || !::Gesture::fits(g.want, line, 24 * scale)) continue;
+        const QString shape = ::Gesture::arrows(g.want);
+        const auto p = m_lastSnap->programs.value(g.macroId);
+        emit gestureDrawn(2, at, shape, p ? p->name : QString());
+        if (m_suspended) return;
+        trigger(g.macroId, g.triggerId, true, QStringLiteral("gesture %1").arg(shape), {});
+        trigger(g.macroId, g.triggerId, false, {}, {});
+        return;
+    }
+    emit gestureDrawn(2, at, ::Gesture::arrows(::Gesture::strokes(line, true, 24 * scale)), {});
 }
 
 std::shared_ptr<Engine::Snapshot> Engine::snapFor(int gen) const {

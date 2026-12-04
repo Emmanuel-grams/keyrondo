@@ -48,6 +48,7 @@ QVariantMap record(Run &run, J p, const char *k);     // a record: a map, or lin
 QString quoted(J p, const char *k);
 Param var(const char *label = "Store it in", const char *def = "result", const char *id = "var");
 Param tableParam(const char *label = "Table", const char *id = "table", const char *def = "data");
+Params imapServer();                                   // a mail server to read from: name, port, encryption, password
 }  // namespace A
 
 namespace D {

@@ -133,7 +133,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     p.setPen(QPen(Theme::tone(0x2f, 0x2f, 0x34), 1.5));
     p.setBrush(Theme::tone(0x19, 0x19, 0x1c));
     p.drawRoundedRect(rectOf({0, m_mouse}), u * 1.7, u * 1.7);
-    QFont cap(QStringLiteral("Segoe UI")), fn(QStringLiteral("Segoe UI"));
+    QFont cap(Theme::family()), fn(Theme::family());
     cap.setPixelSize(qBound(7, int(u * 0.28), 14));
     cap.setWeight(QFont::DemiBold);
     fn.setPixelSize(qBound(8, int(u * 0.22), 11));
@@ -163,7 +163,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
         p.setBrush(bg);
         p.drawRoundedRect(r, u * 0.13, u * 0.13);
         if (marked && !mark->tag.isEmpty() && r.width() > 14) {
-            QFont tf(QStringLiteral("Segoe UI"));
+            QFont tf(Theme::family());
             tf.setPixelSize(qBound(7, int(u * 0.2), 11));
             tf.setWeight(QFont::Bold);
             p.setFont(tf);

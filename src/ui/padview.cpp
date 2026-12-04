@@ -189,7 +189,7 @@ void PadView::paintEvent(QPaintEvent *) {
     im.setDevicePixelRatio(double(im.width()) / width());
     p.drawImage(QPointF(0, 0), im);
     // ---- what's printed on it
-    QFont f(QStringLiteral("Segoe UI"));
+    QFont f(Theme::family());
     f.setPixelSize(100);
     f.setWeight(QFont::DemiBold);
     const double cap = QFontMetricsF(f).capHeight();
@@ -219,7 +219,7 @@ void PadView::paintEvent(QPaintEvent *) {
     // ---- what each button plays, where it can be seen: pushed out from the middle, so that neighbours don't cover each other
     m_shown.clear();
     if (m_labels.isEmpty()) return;
-    QFont tf(QStringLiteral("Segoe UI"));
+    QFont tf(Theme::family());
     tf.setPixelSize(11);
     tf.setWeight(QFont::DemiBold);
     p.setFont(tf);
@@ -386,7 +386,7 @@ void StickView::drawGrid() {
     p.setPen(QPen(strong, 1));
     p.setBrush(Theme::FIELD);
     p.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 5, 5);
-    QFont f(QStringLiteral("Segoe UI"));
+    QFont f(Theme::family());
     f.setPixelSize(9);
     p.setFont(f);
     const double st = step(m_zoom), reach = 1 / m_zoom;
@@ -549,7 +549,7 @@ void TriggerView::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r(width() / 2.0 - 6, 8, 26, height() - 16);
-    QFont f(QStringLiteral("Segoe UI"));
+    QFont f(Theme::family());
     f.setPixelSize(9);
     p.setFont(f);
     p.setPen(QPen(Theme::tone(0x3a, 0x3a, 0x40), 1));

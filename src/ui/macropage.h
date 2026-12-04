@@ -46,6 +46,7 @@ public:
     void insertAction(const QString &type);
     void insertMade(const Action &a);   // one made elsewhere, such as in Tools: after what's selected
     void importFiles(QStringList files = {});
+    void importGHub();   // from where Logitech G HUB keeps its settings
     void exportMacros();
     void exportAhk();
     void makeShortcut();

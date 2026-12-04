@@ -60,6 +60,7 @@ public:
     Devices &devices() { return m_devices; }
     PadReader &pads() { return m_pads; }
     Assistant *assistant() const { return m_assist; }
+    Monitors *monitors() const { return m_monitors; }
 
     // ---- running
     struct Opts {
@@ -190,6 +191,9 @@ signals:
     void scriptsChanged();
     void scriptEnded(const QString &id, int code, const QString &out);
     void panicked();                     // the emergency stop
+    // A mouse gesture as it's drawn, on the dispatcher thread: 0 begins at `at`, 1 the pointer is there, 2 it was drawn
+    // and `what` is the macro it started ("" none), 3 it was a click or a drag after all. `at` in physical pixels.
+    void gestureDrawn(int phase, QPoint at, const QString &shape, const QString &what);
 
 private:
     friend class Monitors;
@@ -237,6 +241,12 @@ private:
             QString macroId, triggerId, of, how;
         };
         QVector<After> after;
+        struct Gestured {
+            QString macroId, triggerId;
+            Keys::Code button;
+            QStringList want;
+        };
+        QVector<Gestured> gestures;
         int gen = 0;
         // accessibility
         bool holdToggle = false;   // what plays while a key is held: one press starts it, the next one stops it
@@ -275,6 +285,7 @@ private:
     void timers(qint64 now);
     qint64 nextDue() const;
     void typedKey(const HookEvent &e);
+    void gesture(const HookEvent &e);
     void expand(const Typed &t, int erase, const QStringList &groups, const QString &ending);
     void pressCombo(const Keys::Combo &c, bool down);
     void runMulti(Keys::Code key, Multi &m, bool down);
@@ -358,6 +369,8 @@ private:
     std::shared_ptr<Snapshot> m_lastSnap;
     QVector<std::shared_ptr<Snapshot>> m_oldSnaps;
     int m_gen = 0;
+    QVector<QPointF> m_gesture;          // the line being drawn
+    QPoint m_gestureShown;
     int m_corner = -1;
     qint64 m_cornerDue = 0;
 };

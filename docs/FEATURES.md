@@ -218,6 +218,20 @@ stopped (T, with a keyboard that isn't real). None was tried in a real game: pau
 | Controller bound on its picture: a part clicked or pressed, then its key; labels on the picture; sticks, triggers, a right-click menu | Steam Input, reWASD | U (not with a real controller) |
 | **Raw input for old games**: one count, one pixel while the game is in front; exact division; a guess of what it reads; Windows' high DPI setting, asked for and taken away | asked for | T (the division; the setting under a test key), U (not with a real game) |
 
+## New in 3.3
+
+| Feature | Seen in | Checked |
+|---|---|---|
+| **Mouse gestures**: hold the right, middle, back or forward button and draw directions (← ↑ → ↓, slanting ones if asked); drawn once on a pad; the line is shown while it's drawn; a plain click or drag stays what it was | StrokesPlus, BetterTouchTool | T (shapes from lines, the hook's side), U (the pad); **a gesture drawn with a real mouse: –** |
+| **Spoken commands**: Windows' own speech recognition on this PC, listening for the triggers' phrases only; nothing goes to the internet | VoiceAttack | T (what was heard → the trigger); **with a real microphone: –** |
+| **MIDI controllers** as triggers: a note pressed or let go, a knob or fader going up, down or changing, a program change; learnt by pressing it once; Windows' own MIDI, no driver; another program that has the controller is named | Bome MIDI Translator, MIDI2LR | T (messages, matching, made-up controller), U (learning, with made-up messages); **a real MIDI controller: –** |
+| **Find anything** (`Ctrl+Shift+P`, `F1`): the commands of the menus, the pages, the tools, macros, flows, ready-made ones and recipes, actions to put in; the letters in order, recent ones first | VS Code, PowerToys Run | T (how well a text fits), U |
+| **Record clicks by name**: a click on a button, link, tick, tab, list item or field is kept as *click it by its name*, where Windows can tell what it is | Power Automate Desktop, UiPath | T (from recorded events), R (a click on a window made for it, found again by its name); **other programs: –** |
+| **Mail servers without Outlook** (IMAP): read, save attachments, move, copy, mark read or unread, flag, categories, delete to the trash; a trigger when a mail arrives; passwords from the vault. Gmail, Yahoo and iCloud want an app password. **Outlook.com and Microsoft 365 need a Microsoft sign-in (OAuth), which isn't built** | Power Automate, UiPath | T (a made-up server on this PC, without encryption); **a real mail server: –** |
+| **Import from Logitech G HUB, Corsair iCUE and TinyTask**: G HUB's macros straight from where it keeps them (*File › Import from Logitech G HUB*, read with Windows' own SQLite, also while G HUB runs); iCUE profiles (`.cueprofile`); TinyTask recordings (`.rec`). Steps there's no equivalent for are counted and left out | asked for | T (made-up files, written from what others found out about these formats); **not yet tried with real files** of any of the three. Turns of the wheel in TinyTask recordings: best guess |
+| **What's new** after an update, once, when the start-up animation has ended; also under *Help* | – | U |
+| **EG Tessel**, the EG apps' own typeface, built in (Light, Regular, Italic, SemiBold, Bold; static and hinted; scrambled inside the program, never as font files), also for the controller, keyboard and timeline drawings and the speed test's window; Segoe UI or any other font under *Accessibility* | Freepad, EG Player | U (every weight found, unscrambled and loaded in about 4 ms, no text cut short in any picture, in Dark, Light, high contrast and at 150 %) |
+
 ## Not included
 
 Anything that hides from anti-cheat, aiming, firing or turning by itself, recoil, kernel drivers or any other driver,

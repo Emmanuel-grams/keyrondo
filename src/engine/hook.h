@@ -19,7 +19,8 @@
 struct HookEvent {
     // Flush: let go of everything. While inputs are watched: Seen, as it comes (index: 1 when it's kept from programs, 2 when
     // Keyrondo sent it itself), and From, the same again with its device. From without a code: another mouse moves now
-    enum Type { Hot, Bind, Key, Move, Raw, Capture, Flush, Panic, Seen, From } type;
+    // Gesture: a mouse gesture; index 0 it begins at x, y, 1 the pointer is at x, y, 2 it's drawn, 3 it was a click or a drag after all
+    enum Type { Hot, Bind, Key, Move, Raw, Capture, Flush, Panic, Seen, From, Gesture } type;
     int index = -1;         // Hot: which entry; Bind: the layer it was found in
     Keys::Code code = 0;
     bool down = false;
@@ -51,6 +52,7 @@ public:
         bool moves = false;    // someone wants pointer movement
         bool rawKeys = false, rawMouse = false;  // some hotkey has to know the device
         bool typingDevs = false;                 // and so do those who want every key press
+        QSet<Keys::Code> gestures;               // mouse buttons that draw gestures while held
         int gen = 0;           // counts up with every new table
         // accessibility
         bool sticky = false;   // Ctrl, Shift, Alt and Win may be pressed before a hotkey's key instead of with it
@@ -131,6 +133,13 @@ public:
     bool simulateAssisted(Keys::Code c, bool down, quint32 scan = 0, bool repeat = false);
     void simulateAssistTime(qint64 us) { assistTick(us); }
 
+    // ---- mouse gestures: the button is kept from programs until it's clear whether a line is drawn; a click or a drag
+    // without one goes on to the program after all. Not while the pointer is hidden (a game's camera).
+    bool gestureButton(Keys::Code c, bool down, int x, int y, qint64 us);   // true: kept from programs
+    void gestureMove(int x, int y, qint64 us);
+    bool drawing() const { return m_gButton != 0; }
+    std::function<bool()> pointerShown;     // tests replace it
+
     // Feeds an event through the matching, as if it came from Windows (tests). True: swallowed.
     enum { Ask = -2 };  // the device isn't known yet: raw input will say
     bool simulate(Keys::Code c, bool down, int dev = 0) { return handle(c, down, 0, 0, 0, false, dev); }
@@ -179,6 +188,11 @@ private:
     std::atomic<bool> m_light{false}, m_rawRest{false}, m_recDevs{false}, m_watch{false}, m_watchQuiet{false};
     std::atomic<bool> m_tableRawKeys{false}, m_tableRawMouse{false}, m_rawKeysOn{false}, m_rawMouseOn{false};
     std::atomic<int> m_layer{0}, m_oneShot{-1};
+    std::atomic<quint32> m_gestureButtons{0};   // 1 << the mouse button's number
+    Keys::Code m_gButton = 0;                   // held for a gesture; on the hook's thread
+    int m_gx = 0, m_gy = 0;
+    qint64 m_gAt = 0;
+    bool m_gMoved = false, m_gPassed = false;
 
     static constexpr int Slots = 1024;
     std::atomic<bool> m_down[Slots];

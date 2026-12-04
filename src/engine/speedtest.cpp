@@ -130,7 +130,18 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         t.right = t.left + (t.right - t.left) * g_percent / 100;
         FillRect(dc, &t, bar);
         SetBkMode(dc, TRANSPARENT);
-        const HFONT f = CreateFontW(-px(14), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI"), s = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        // EG Tessel, as the rest of Keyrondo (the window registers it for this program); Segoe UI where it isn't there
+        auto face = [dc, &px](int size, int weight, const wchar_t *name) {
+            HFONT h = CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, name);
+            const HGDIOBJ was = SelectObject(dc, h);
+            wchar_t got[LF_FACESIZE] = {};
+            GetTextFaceW(dc, LF_FACESIZE, got);
+            SelectObject(dc, was);
+            if (lstrcmpiW(got, name) == 0) return h;
+            DeleteObject(h);
+            return CreateFontW(-px(size), 0, 0, 0, weight == FW_NORMAL ? FW_NORMAL : FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        };
+        const HFONT f = face(14, FW_SEMIBOLD, L"EG Tessel SemiBold"), s = face(12, FW_NORMAL, L"EG Tessel");
         const HGDIOBJ old = SelectObject(dc, f);
         SetTextColor(dc, RGB(0xd8, 0xd8, 0xdc));
         RECT a{px(18), px(12), r.right - px(18), px(34)};

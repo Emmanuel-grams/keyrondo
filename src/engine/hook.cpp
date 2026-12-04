@@ -9,6 +9,7 @@
 
 #include <cmath>
 
+#include "core/gesture.h"
 #include "engine/output.h"
 
 static Hook *g_hook = nullptr;
@@ -119,6 +120,7 @@ struct HookProcs {
                 return 1;
             }
         }
+        if (w == WM_MOUSEMOVE && hand && g_hook->m_gButton) g_hook->gestureMove(m->pt.x, m->pt.y, Clock::us());
         if (w == WM_MOUSEMOVE) {
             if (g_hook->m_recMoves || g_hook->m_tableMoves) {
                 HookEvent e{HookEvent::Move};
@@ -145,6 +147,7 @@ struct HookProcs {
         case WM_MOUSEHWHEEL: c = Keys::mouse(short(HIWORD(m->mouseData)) > 0 ? Keys::WheelRight : Keys::WheelLeft); down = wheel = true; break;
         default: break;
         }
+        if (c && hand && !wheel && (g_hook->m_gButton || g_hook->m_gestureButtons) && g_hook->gestureButton(c, down, m->pt.x, m->pt.y, Clock::us())) return 1;
         if (c && hand && down && !wheel) ++g_hook->counts.clicks;
         if (c && hand && !wheel && !g_hook->m_assist) g_hook->m_sent[Hook::slot(c)] = down;
         if (c && ours) g_hook->seen(c, down, false, 0, Clock::us(), 2);
@@ -293,6 +296,11 @@ Hook::Hook() : m_table(std::make_shared<Table>()) {
         WinOutput out;
         if (e.repeat || e.down) out.press(e.c, true);
         else out.press(e.c, false);
+    };
+    pointerShown = [] {
+        CURSORINFO ci{};
+        ci.cbSize = sizeof ci;
+        return GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
     };
     resend = [](Keys::Code c, bool down, int wheel) {
         WinOutput out;
@@ -473,6 +481,10 @@ bool Hook::setLight(bool on, const Keys::Combo &panic) {
 }
 
 void Hook::setTable(std::shared_ptr<const Table> t) {
+    quint32 g = 0;
+    for (const Keys::Code c : t->gestures)
+        if (Keys::kind(c) == Keys::Mouse && Keys::vk(c) > 1 && Keys::vk(c) < 6) g |= 1u << Keys::vk(c);  // never the left button
+    m_gestureButtons = g;
     m_tableMouse = t->mouse;
     m_tableMoves = t->moves;
     m_tableRawKeys = t->rawKeys;
@@ -1098,4 +1110,67 @@ void Hook::armTimer() {
 void Hook::setLocked(qint64 untilUs) {
     m_lockedUntil = untilUs;
     if (m_threadId) PostThreadMessageW(m_threadId, WM_EG_MOUSE, 0, 0);
+}
+
+// ---- mouse gestures, on the hook's thread
+bool Hook::gestureButton(Keys::Code c, bool down, int x, int y, qint64 us) {
+    HookEvent e{HookEvent::Gesture};
+    e.x = x, e.y = y, e.us = us;
+    if (m_gButton) {
+        e.code = m_gButton;
+        if (c != m_gButton) {  // another button while drawing: no gesture, the held one goes on first
+            if (down && !m_gPassed) {
+                m_gPassed = true;
+                if (resend) resend(m_gButton, true, 0);
+                e.index = 3;
+                post(e);
+            }
+            return false;
+        }
+        if (down) return true;
+        const bool passed = m_gPassed, moved = m_gMoved;
+        m_gButton = 0;
+        if (passed) return false;          // its press went on already: its release does too
+        if (!moved) {                      // a click after all
+            if (resend) {
+                resend(c, true, 0);
+                resend(c, false, 0);
+            }
+            e.index = 3;
+            post(e);
+            return true;
+        }
+        e.index = 2;
+        post(e);
+        return true;
+    }
+    if (!down || !(m_gestureButtons.load() & (Keys::kind(c) == Keys::Mouse ? 1u << Keys::vk(c) : 0))) return false;
+    if (m_suspended || m_recording || m_capture || m_watchQuiet || m_light || (pointerShown && !pointerShown())) return false;
+    m_gButton = c;
+    m_gx = x, m_gy = y;
+    m_gAt = us;
+    m_gMoved = m_gPassed = false;
+    e.code = c;
+    e.index = 0;
+    post(e);
+    return true;
+}
+
+void Hook::gestureMove(int x, int y, qint64 us) {
+    if (!m_gButton || m_gPassed) return;
+    if (!m_gMoved) {
+        if (std::hypot(x - m_gx, y - m_gy) < Gesture::Slop) return;
+        if (us - m_gAt > Gesture::HoldMs * 1000ll) {  // held still first: a drag, such as moving a file
+            m_gPassed = true;
+            if (resend) resend(m_gButton, true, 0);
+            HookEvent e{HookEvent::Gesture};
+            e.code = m_gButton, e.index = 3, e.x = x, e.y = y, e.us = us;
+            post(e);
+            return;
+        }
+        m_gMoved = true;
+    }
+    HookEvent e{HookEvent::Gesture};
+    e.code = m_gButton, e.index = 1, e.x = x, e.y = y, e.us = us;
+    post(e);
 }

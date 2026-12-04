@@ -41,6 +41,13 @@
 #include "ui/motion.h"
 #include "ui/timeline.h"
 #include "ui/widgets.h"
+#include "ui/gesture.h"
+#include "ui/midilearn.h"
+#include "ui/palette.h"
+#include "ui/whatsnew.h"
+#include "engine/midi.h"
+#include "version.h"
+#include <QSettings>
 #include <QAction>
 #include <QMenu>
 #include <QMenuBar>
@@ -137,6 +144,24 @@ int main(int argc, char **argv) {
         Theme::style(st);
     }
     if (look.contrast != QLatin1String("high")) look.contrast = QStringLiteral("normal");
+    {  // the built-in font: EG Tessel, in the weights that are used, found by its family name
+        QElapsedTimer t;
+        t.start();
+        const QString fam = Theme::standardFamily();
+        qInfo("built-in font: %s, loaded in %.1f ms", qPrintable(fam), double(t.nsecsElapsed()) / 1e6);
+        CHECK(fam == QLatin1String("EG Tessel"));
+        for (const auto &[w, style] : {std::pair{QFont::Light, "Light"}, {QFont::Normal, "Regular"}, {QFont::DemiBold, "SemiBold"}, {QFont::Bold, "Bold"}}) {
+            QFont f(fam);
+            f.setPixelSize(13);
+            f.setWeight(w);
+            const QFontInfo i(f);
+            if (i.family() != fam || i.styleName() != QLatin1String(style)) qWarning() << "weight" << int(w) << "comes out as" << i.family() << i.styleName();
+            CHECK(i.family() == fam && i.styleName() == QLatin1String(style));
+        }
+        QFont it(fam);
+        it.setItalic(true);
+        CHECK(QFontInfo(it).styleName() == QLatin1String("Italic"));
+    }
     Access::install(app, look);
     Theme::apply(app);
     QTemporaryDir tmp;
@@ -414,7 +439,10 @@ int main(int argc, char **argv) {
             e.pads().setState(15, Pads::Type::SwitchPro, s, Clock::us());
             s.buttons = 0;
             e.pads().setState(15, Pads::Type::SwitchPro, s, Clock::us());
-            QTest::qWait(30);
+            QElapsedTimer switching;  // at the screen's next picture, while the tap is still lit (70 ms); a busy PC takes longer than an idle one
+            switching.start();
+            do QTest::qWait(5);
+            while (pc->view()->type() != Pads::Type::SwitchPro && switching.elapsed() < 60);
             CHECK(pc->view()->type() == Pads::Type::SwitchPro);
             const QImage tapped = pc->view()->picture().copy();
             QTest::qWait(160);
@@ -1927,6 +1955,7 @@ int main(int argc, char **argv) {
             QElapsedTimer clock;
             clock.start();
             w.intro();
+            qInfo("the start took %lld ms to prepare", clock.elapsed());
             CHECK(Motion::running() > 0);
             auto *stage = w.findChild<Motion::Stage *>();
             CHECK(stage);
@@ -2124,6 +2153,83 @@ int main(int argc, char **argv) {
         CHECK(!t->isVisible());
         Motion::force(-1);
         qInfo("motion: checked");
+    }
+
+    // ---- 3.3: find anything, a gesture drawn, a MIDI control learnt, what's new
+    {
+        w.setPage(0);
+        {
+            // its own palette, not the window's: findAnything() brings the window to the front, which a test mustn't
+            CommandPalette pal(&w, [&w] { return w.paletteItems(); });
+            pal.setAttribute(Qt::WA_DontShowOnScreen);
+            pal.open();
+            QTest::qWait(250);
+            CHECK(pal.isVisible());
+            QTest::keyClicks(pal.field(), QStringLiteral("record"));
+            QTest::qWait(150);
+            CHECK(pal.shownCount() > 0 && pal.titleAt(0).contains(QLatin1String("Record"), Qt::CaseInsensitive));
+            if (pal.shownCount()) qInfo() << "find anything, “record”:" << pal.titleAt(0) << "·" << pal.detailAt(0);
+            shot("40-find-anything", &pal);
+            QTest::keyClick(pal.field(), Qt::Key_Escape);
+            QTest::qWait(300);
+            CHECK(!pal.isVisible());
+        }
+        {
+            GesturePad pad(QString(), &w);
+            pad.setAttribute(Qt::WA_DontShowOnScreen);
+            pad.show();
+            QTest::qWait(100);
+            pad.drawLine({QPointF(60, 40), QPointF(60, 100), QPointF(60, 160), QPointF(150, 160), QPointF(240, 160)});  // down, then right
+            CHECK(pad.shape() == QLatin1String("D R"));
+            if (pad.shape() != QLatin1String("D R")) qWarning() << "gesture read as" << pad.shape();
+            shot("41-gesture-pad", &pad);
+        }
+        Midi::Hub &hub = Midi::Hub::get();
+        hub.keepClosed(true);  // the controllers of this PC stay free
+        {
+            MidiLearn ml(&w);
+            ml.setAttribute(Qt::WA_DontShowOnScreen);
+            ml.show();
+            QTest::qWait(80);
+            CHECK(hub.learning());
+            shot("42-midi-learn", &ml);
+            Midi::Msg off;
+            off.device = QStringLiteral("LPD8 mk2");
+            off.kind = 0x80, off.channel = 10, off.number = 42;
+            hub.inject(off);  // a key let go isn't the one
+            QTest::qWait(60);
+            CHECK(ml.result() != QDialog::Accepted && ml.isVisible());
+            Midi::Msg on;
+            CHECK(Midi::parse(0x7F2A99, QStringLiteral("LPD8 mk2"), &on));
+            hub.inject(on);
+            QTest::qWait(60);
+            CHECK(ml.result() == QDialog::Accepted && ml.got().number == 42 && ml.got().channel == 10 && ml.got().device == QLatin1String("LPD8 mk2"));
+        }
+        CHECK(!hub.learning());
+        {
+            QSettings s(tmp.filePath(QStringLiteral("whatsnew.ini")), QSettings::IniFormat);
+            CHECK(WhatsNew::due(s).isEmpty() && s.value(QStringLiteral("seenVersion")).toString() == QLatin1String(EG_VERSION));  // the first start: nothing, but noted
+            s.clear();
+            s.setValue(QStringLiteral("geometry"), QByteArray("used before"));
+            CHECK(WhatsNew::due(s) == QLatin1String("3.2.1"));  // used before versions were noted
+            CHECK(WhatsNew::due(s).isEmpty());                   // once only
+            s.setValue(QStringLiteral("seenVersion"), QStringLiteral("9.0.0"));
+            CHECK(WhatsNew::due(s).isEmpty() && s.value(QStringLiteral("seenVersion")).toString() == QLatin1String("9.0.0"));  // an older one, started again
+            CHECK(WhatsNew::compare(QStringLiteral("3.10.0"), QStringLiteral("3.9.2")) > 0);
+            WhatsNew wn(QStringLiteral("3.2.1"), &w);
+            wn.setAttribute(Qt::WA_DontShowOnScreen);
+            wn.show();
+            QTest::qWait(120);
+            CHECK(wn.findChildren<QLabel *>().size() >= 7 * 3);
+            shot("43-whats-new", &wn);
+            const QSize was = wn.size();  // there and back again: as big as it was
+            wn.resize(was.width() + 80, was.height() - 120);
+            QTest::qWait(30);
+            wn.resize(was);
+            QTest::qWait(30);
+            CHECK(wn.size() == was);
+        }
+        qInfo("3.3 windows: checked");
     }
 
     // ---- forms: every definition can be edited

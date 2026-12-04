@@ -1317,7 +1317,7 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        QFont f(QStringLiteral("Segoe UI"));
+        QFont f(Theme::family());
         f.setPixelSize(px());
         f.setWeight(QFont::DemiBold);
         p.setFont(f);

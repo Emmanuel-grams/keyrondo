@@ -1,6 +1,7 @@
 #include "auto/uia.h"
 
 #include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QThread>
 #include <functional>
 #include <vector>
@@ -538,6 +539,20 @@ bool at(QPoint p, Info *out, quintptr *window) {
     } catch (const Error &) {
         return false;
     }
+}
+
+Named nameFor(const Info &i, quintptr window) {
+    Named p;
+    p.win = Win::specFor(Win::info(Win::Hwnd(window)));
+    p.type = i.type == QLatin1String("Custom") ? QString() : i.type;
+    // IDs made of numbers or made up when the program starts aren't the same next time
+    static const QRegularExpression numbers(QStringLiteral("^\\d+$|^[0-9a-f-]{20,}$|:\\d+|_\\d{4,}"), QRegularExpression::CaseInsensitiveOption);
+    const bool stable = !i.id.isEmpty() && !numbers.match(i.id).hasMatch();
+    const bool box = i.type == QLatin1String("Edit") || i.type == QLatin1String("Document") || i.type == QLatin1String("ComboBox");
+    if (stable && (box || i.name.trimmed().isEmpty() || i.name.size() > 60)) p.id = i.id;
+    else if (!i.name.trimmed().isEmpty()) p.name = i.name.left(120);
+    else p.id = i.id;
+    return p;
 }
 
 const QStringList &types() {

@@ -35,6 +35,8 @@
 #include "ui/gamespeed.h"
 #include "ui/speed.h"
 #include "ui/theme.h"
+#include "ui/gesture.h"
+#include "ui/whatsnew.h"
 #include "version.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -101,6 +103,10 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         const Assist::Feature g = Assist::feature(s.profiles.value(m_e->assistant()->profileIndex()).f, "glide");
         m_glide->step(g.num("speed", 300));
     });
+    m_trail = std::make_unique<GestureTrail>();
+    connect(engine, &Engine::gestureDrawn, this, [this](int phase, QPoint at, const QString &shape, const QString &what) {
+        if (m_lib->setting(QStringLiteral("gestureTrail"), true).toBool() || phase == 3) m_trail->phase(phase, at, shape, what);
+    }, Qt::QueuedConnection);
     connect(engine->assistant(), &Assistant::breakDue, this, [this](int m) { say(QStringLiteral("You've been at it for %1 minutes: time for a short break").arg(m), 5000); });
 
     m_tabs = new QTabBar;
@@ -198,6 +204,15 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     tl->addSpacing(4);
     tl->addWidget(m_tabs, 1, Qt::AlignBottom);
     m_tabLine = new Motion::TabLine(m_tabs);
+    // Find anything, beside Settings: the field for every command, page, tool and macro
+    auto *find = Theme::iconButton(QStringLiteral("search"), QStringLiteral("Find anything (Ctrl+Shift+P)"), 16);
+    find->setObjectName(QStringLiteral("findButton"));
+    find->setAccessibleName(QStringLiteral("Find anything"));
+    find->setFocusPolicy(Qt::TabFocus);
+    find->setCursor(Qt::PointingHandCursor);
+    find->setFixedSize(34, 31);
+    connect(find, &QToolButton::clicked, this, &MainWindow::findAnything);
+    tl->addWidget(find, 0, Qt::AlignBottom);
     // Settings, where it can always be seen: not only in the ☰ menu
     auto *settings = new QToolButton;
     settings->setObjectName(QStringLiteral("settingsButton"));
@@ -532,7 +547,8 @@ void MainWindow::buildMenus() {
     act(f, QStringLiteral("New macro or flow"), seq("Ctrl+N"), onMacros([this] { cur()->newMacro(); }));
     act(f, QStringLiteral("Record a new macro"), seq("Ctrl+Shift+R"), onMacros([this] { cur()->recordNew(); }));
     f->addSeparator();
-    act(f, QStringLiteral("Import… (Keyrondo, Razer Synapse)"), seq("Ctrl+O"), onMacros([this] { cur()->importFiles(); }));
+    act(f, QStringLiteral("Import… (Keyrondo, Synapse, iCUE, TinyTask)"), seq("Ctrl+O"), onMacros([this] { cur()->importFiles(); }));
+    act(f, QStringLiteral("Import from Logitech G HUB"), {}, onMacros([this] { cur()->importGHub(); }));
     act(f, QStringLiteral("Export…"), seq("Ctrl+Shift+E"), onMacros([this] { cur()->exportMacros(); }));
     act(f, QStringLiteral("Export as AutoHotkey script…"), {}, onMacros([this] { cur()->exportAhk(); }));
     act(f, QStringLiteral("Make a desktop shortcut"), {}, onMacros([this] { cur()->makeShortcut(); }));
@@ -640,10 +656,13 @@ void MainWindow::buildMenus() {
     }, true);
 
     QMenu *h = topMenu(QStringLiteral("&Help"));
+    act(h, QStringLiteral("Find anything…"), seq("Ctrl+Shift+P"), [this] { findAnything(); });
+    connect(new QShortcut(QKeySequence(Qt::Key_F1), this), &QShortcut::activated, this, &MainWindow::findAnything);
     act(h, QStringLiteral("Run a macro by name…"), {}, [this] { m_quick->open(); });
     auto about = [this] {
         QMessageBox::about(this, QStringLiteral("Keyrondo"), QStringLiteral("<b>Keyrondo %1</b><br>Macros for games, automation for everything else.<br><br>%2 actions, %3 triggers, %4 conditions.<br><br>Many online games forbid macros. Check the rules of a game before using one in it.<br><br>Free software under the GPL-3.0: <a href=\"https://github.com/Emmanuel-grams/keyrondo\">github.com/Emmanuel-grams/keyrondo</a>").arg(QStringLiteral(EG_VERSION)).arg(actionDefs().all().size() - 1).arg(triggerDefs().all().size()).arg(conditionDefs().all().size()));
     };
+    act(h, QStringLiteral("What's new"), {}, [this] { WhatsNew({}, this).exec(); });
     act(h, QStringLiteral("Check for updates…"), {}, [this] { checkUpdates(); });
     h->addSeparator();
     act(h, QStringLiteral("Credits…"), {}, [this] { CreditsDialog(this).exec(); });
@@ -905,9 +924,23 @@ void MainWindow::applyCustom() {
 
 void MainWindow::showEvent(QShowEvent *e) {
     QMainWindow::showEvent(e);
-    if (!m_intro) return;
-    m_intro = false;
-    if (m_lib->setting(QStringLiteral("intro"), true).toBool()) intro();
+    if (m_intro) {
+        m_intro = false;
+        if (m_lib->setting(QStringLiteral("intro"), true).toBool()) intro();
+    }
+    // after an update: what's new, once, when the opening has ended; also when Keyrondo started in the notification area
+    if (m_newsLooked) return;
+    m_newsLooked = true;
+    QSettings s = uiSettings(m_lib);
+    if (const QString since = WhatsNew::due(s); !since.isEmpty()) {
+        const auto show = [this, since] {
+            auto *d = new WhatsNew(since, this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->open();
+        };
+        if (Motion::Stage *st = Motion::Stage::on(this)) connect(st, &QObject::destroyed, this, show);
+        else QTimer::singleShot(0, this, show);
+    }
 }
 
 // Keyrondo's icon comes together and its name appears, then the window opens from a beam of light (Motion::welcome).

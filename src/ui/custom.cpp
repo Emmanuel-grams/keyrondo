@@ -135,7 +135,7 @@ void StylePreview::paintEvent(QPaintEvent *) {
     clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
     p.setClipPath(clip);
     p.fillRect(rect(), t.bg);
-    QFont f(QStringLiteral("Segoe UI")), b = f;
+    QFont f(Theme::family()), b = f;
     f.setPixelSize(12);
     b.setPixelSize(12);
     b.setWeight(QFont::DemiBold);
