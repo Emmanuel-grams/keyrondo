@@ -112,8 +112,7 @@ protected:
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(o.x() + n / 2 * z, o.y() + n / 2 * z, z, z));
         const QColor col = s->shot.rect().contains(s->at - s->origin) ? s->shot.pixelColor(s->at - s->origin) : QColor();
-        QFont f(QStringLiteral("Consolas"));
-        f.setPixelSize(12);
+        QFont f = Theme::figures(12);
         p.setFont(f);
         p.setPen(Theme::TEXT);
         p.drawText(QRectF(o.x() + 18, o.y() + w + 2, w, 24), Qt::AlignVCenter, QStringLiteral("%1,%2 %3").arg(s->at.x()).arg(s->at.y()).arg(col.name().toUpper()));

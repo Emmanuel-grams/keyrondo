@@ -433,9 +433,7 @@ QWidget *Form::make(const Param &p) {
     }
     case PT::Expr: {
         auto *e = new QLineEdit(v.toString());
-        QFont mono(QStringLiteral("Consolas"));
-        mono.setPointSizeF(9.5);
-        e->setFont(mono);
+        e->setFont(Theme::code());
         const QString tip = p.tip;
         auto verify = [e, tip] {
             const QString err = e->text().trimmed().isEmpty() ? QString() : Expr::check(e->text());
@@ -481,9 +479,7 @@ QWidget *Form::make(const Param &p) {
         e->setTabChangesFocus(p.type == PT::Lines);
         e->setFixedHeight(p.type == PT::Code ? 150 : 84);
         if (p.type == PT::Code) {
-            QFont mono(QStringLiteral("Consolas"));
-            mono.setPointSizeF(9.5);
-            e->setFont(mono);
+            e->setFont(Theme::code());
             e->setLineWrapMode(QPlainTextEdit::NoWrap);
         }
         connect(e, &QPlainTextEdit::textChanged, this, [this, id, e] { set(id, e->toPlainText()); });

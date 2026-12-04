@@ -244,7 +244,9 @@ antivirus may ask about it the first time.
 Keyrondo is set in EG Tessel, the EG apps' own typeface, under the SIL Open Font License 1.1. The weights it uses are in
 `assets\fonts` with their licence, `OFL.txt`; the build puts them into the program as they are, and the licence beside it. They come
 from the font project, `..\EG font family\fonts\EG-Tessel`: when that has another build of them, CMake says so, and they're copied
-over by hand.
+over by hand. The installer takes Regular and Bold along for its own pages only (`installer\Keyrondo.iss`); they aren't installed.
+Only icons (Segoe Fluent Icons) and what Windows draws (the dialogs' title bars, file dialogs) are in another font: the picture tests fail on any
+shown control that isn't in EG Tessel.
 
 ```
 src/core     keys, expressions, the macro model, what every action is and does

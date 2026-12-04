@@ -254,9 +254,8 @@ void TimelineView::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     const double W = width(), H = height();
     p.fillRect(rect(), Theme::tone(0x14, 0x14, 0x16));
-    QFont small(Theme::family()), mono(QStringLiteral("Consolas")), bold(Theme::family());
+    QFont small(Theme::family()), mono = Theme::figures(10), bold(Theme::family());
     small.setPixelSize(11);
-    mono.setPixelSize(10);
     bold.setPixelSize(11);
     bold.setWeight(QFont::DemiBold);
 

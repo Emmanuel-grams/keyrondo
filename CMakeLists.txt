@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 3.3.1 LANGUAGES CXX RC)
+project(Keyrondo VERSION 3.3.2 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Network Test)
 
 # where "Check for updates" looks: a GitHub repository ("owner/repo"), the address of a latest.json, or a folder
 set(EG_UPDATE_SOURCE "Emmanuel-grams/keyrondo" CACHE STRING "Default update source")
@@ -38,7 +38,8 @@ set_source_files_properties(src/engine/screen.cpp PROPERTIES COMPILE_OPTIONS "-O
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/main.cpp")
   file(GLOB UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp src/ui/*.h)
   add_library(egui STATIC ${UI_SOURCES})
-  target_link_libraries(egui PUBLIC egcore Qt6::Widgets)
+  # GuiPrivate: the main window's own title bar asks Windows for the caption's room (QWindowsWindow::setCustomMargins)
+  target_link_libraries(egui PUBLIC egcore Qt6::Widgets Qt6::GuiPrivate)
   # EG Tessel, the EG apps' own typeface, under the SIL Open Font License 1.1 (assets/fonts/OFL.txt). The weights Keyrondo
   # uses (static, hinted) go into the program as they are, uncompressed so that they're read in place at the start; the
   # licence goes with them (Credits) and beside the program (build.ps1).

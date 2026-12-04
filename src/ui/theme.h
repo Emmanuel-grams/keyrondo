@@ -48,9 +48,11 @@ double corners();                            // times the usual radius
 // Sizes, in device-independent pixels
 inline constexpr int R_CONTROL = 6, R_CARD = 10, R_FLOAT = 12, R_ROW = 5, H_CONTROL = 30, H_TOP = 42, H_STATUS = 27;
 
-// The type scale: Segoe UI 11, 13, 13 semibold, 15, 20 and 30 semibold.
+// The type scale: EG Tessel 11, 13, 13 semibold, 15, 20 and 30 semibold.
 enum class Type { Caption, Body, Strong, Subtitle, Title, Display };
 QFont font(Type t);
+QFont figures(int px, bool bold = false);    // numbers that change in place (times, counters, line numbers): figures of one width
+QFont code(int px = 13);                     // code, expressions, logs: the same, and a slashed zero so that 0 and O differ
 QString family();                            // the app's font: the one chosen under Accessibility, else EG Tessel (built in)
 QString standardFamily();                    // EG Tessel; Segoe UI if it couldn't be loaded
 void type(QWidget *w, Type t);               // a label or a button in that size, by the style sheet

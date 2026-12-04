@@ -8,6 +8,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QTimer>
+#include <functional>
 #include <QTreeWidget>
 
 #include "engine/engine.h"
@@ -77,6 +78,30 @@ private:
     QTimer m_timer;
     QString m_where;
     double m_times = 1;
+};
+
+// A notification of Keyrondo's own, at the bottom right above the taskbar: in Keyrondo's type, where Windows' would be in
+// Segoe UI. It doesn't take the keyboard, waits while a game or a presentation fills the screen, and goes after 7 s
+// (not while the pointer is on it). A click on it does what `clicked` says; newer ones come in below older ones.
+class Notice : public FloatFrame {
+    Q_OBJECT
+public:
+    static Notice *post(const QString &title, const QString &text, const std::function<void()> &clicked = {});
+    Notice(const QString &title, const QString &text);
+    void appear();  // now, whatever fills the screen (post() waits for that); the tests show one kept off the screen
+signals:
+    void clicked();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void enterEvent(QEnterEvent *) override;
+    void leaveEvent(QEvent *) override;
+    void closeEvent(QCloseEvent *e) override;
+
+private:
+    QString m_said;
+    QTimer m_timer;
 };
 
 // Counts down, then shows what's being recorded.

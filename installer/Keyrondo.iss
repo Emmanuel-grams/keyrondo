@@ -62,6 +62,12 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+; Keyrondo's type, EG Tessel, also here: Setup takes it along and lends it to itself while it runs (see InitializeSetup), so
+; nothing is left on the PC. Where it's missing (the uninstaller), Windows' Segoe UI stands in, at the same sizes.
+[LangOptions]
+DialogFontName=EG Tessel
+WelcomeFontName=EG Tessel
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "autostart"; Description: "Start Keyrondo with Windows, so that hotkeys always work"; GroupDescription: "Windows integration:"; Flags: unchecked
@@ -69,6 +75,9 @@ Name: "assoc"; Description: "Open .keyrondo files with Keyrondo (and .egmacro fi
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; for Setup's own pages only: never installed
+Source: "..\assets\fonts\EGTessel-Regular.ttf"; Flags: dontcopy
+Source: "..\assets\fonts\EGTessel-Bold.ttf"; Flags: dontcopy
 
 [Icons]
 #ifndef TestBuild
@@ -92,6 +101,35 @@ Filename: "{app}\{#AppExe}"; Parameters: "{code:LaunchParams}"; Description: "{c
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#OldKey}';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  FR_PRIVATE = $10;
+
+function AddFontResourceEx(FileName: String; Flags: Cardinal; Reserved: Cardinal): Integer;
+  external 'AddFontResourceExW@gdi32.dll stdcall';
+function RemoveFontResourceEx(FileName: String; Flags: Cardinal; Reserved: Cardinal): Integer;
+  external 'RemoveFontResourceExW@gdi32.dll stdcall';
+
+// A font of Keyrondo's for this process only (no other program sees it, and it goes when Setup ends)
+procedure LendFont(Name: String);
+begin
+  ExtractTemporaryFile(Name);
+  if AddFontResourceEx(ExpandConstant('{tmp}\' + Name), FR_PRIVATE, 0) = 0 then
+    Log('The font ' + Name + ' could not be loaded: Segoe UI stands in');
+end;
+
+// before the wizard is made, which asks for EG Tessel in [LangOptions]
+function InitializeSetup: Boolean;
+begin
+  LendFont('EGTessel-Regular.ttf');
+  LendFont('EGTessel-Bold.ttf');
+  Result := True;
+end;
+
+// handed back, so that Setup can delete its temporary folder
+procedure DeinitializeSetup;
+begin
+  RemoveFontResourceEx(ExpandConstant('{tmp}\EGTessel-Regular.ttf'), FR_PRIVATE, 0);
+  RemoveFontResourceEx(ExpandConstant('{tmp}\EGTessel-Bold.ttf'), FR_PRIVATE, 0);
+end;
 
 // EG Macros, as this was called until 1.3: where it is installed, if it is and may be removed from here
 function OldValue(Name: String): String;

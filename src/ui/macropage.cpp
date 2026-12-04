@@ -273,6 +273,7 @@ MacroPage::MacroPage(FormContext *c, RecordHud *hud, const QString &side_, QWidg
     bl->addSpacing(8);
     m_time = new QLabel;
     m_time->setProperty("timecode", true);
+    m_time->setFont(Theme::figures(13));
     bl->addWidget(m_time);
     bl->addSpacing(12);
     m_vars = Theme::dim({});

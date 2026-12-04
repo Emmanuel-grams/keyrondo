@@ -296,8 +296,7 @@ public:
         if (run) p->fillRect(QRect(row.left(), row.top(), 3, row.height()), Theme::PLAYHEAD);
         else if (bad) p->fillRect(QRect(row.left(), row.top(), 3, row.height()), Theme::ERROR_);
         // ---- line number / breakpoint
-        QFont f(QStringLiteral("Consolas"));
-        f.setPixelSize(10);
+        QFont f = Theme::figures(10);
         p->setFont(f);
         p->setPen(Theme::tone(0x5a, 0x5a, 0x62));
         const QRect gutter(r.left() + 8, r.top(), 30, r.height());
@@ -344,8 +343,7 @@ public:
         int right = r.right() - 14;
         if (const int frame = m_l->m_model->frameOf(i.row()); frame > 0) {  // when it happens
             if (!isDelay && !isEnd) {
-                QFont mono(QStringLiteral("Consolas"));
-                mono.setPixelSize(11);
+                QFont mono = Theme::figures(11);
                 p->setFont(mono);
                 p->setPen(Theme::tone(0xc9, 0x8a, 0x66));
                 p->drawText(QRect(right - 76, r.top(), 76, r.height()), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("frame %1").arg(frame));

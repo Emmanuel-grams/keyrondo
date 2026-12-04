@@ -166,9 +166,7 @@ public:
                                 QStringLiteral("VK"), QStringLiteral("Scan"), QStringLiteral("Extended"), QStringLiteral("To programs"), QStringLiteral("Device")});
         m_log->setAccessibleName(QStringLiteral("What arrived"));
         m_log->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        QFont mono(QStringLiteral("Consolas"));
-        mono.setPointSizeF(9.5);
-        m_log->setFont(mono);
+        m_log->setFont(Theme::figures(13));
         m_log->setMinimumHeight(320);
         l->addWidget(m_log, 1);
         connect(m_go, &QPushButton::clicked, this, [this] { m_on ? stop() : start(); });
@@ -952,10 +950,7 @@ public:
         auto *l = new QVBoxLayout(this);
         l->setContentsMargins(14, 6, 14, 6);
         text = new QLabel;
-        QFont f(QStringLiteral("Consolas"));
-        f.setPixelSize(28);
-        f.setBold(true);
-        text->setFont(f);
+        text->setFont(Theme::figures(28, true));
         l->addWidget(text);
         setStyleSheet(QStringLiteral("background: %1; color: %2; border: 1px solid %3;").arg(Theme::PANEL.name(), Theme::TEXT.name(), Theme::BORDER.name()));
     }
@@ -990,10 +985,7 @@ public:
         l->addWidget(m_mode, 0, Qt::AlignLeft);
         m_show = new QLabel(QStringLiteral("00:00.0"));
         m_show->setObjectName(QStringLiteral("timeShown"));
-        QFont f(QStringLiteral("Consolas"));
-        f.setPixelSize(44);
-        f.setBold(true);
-        m_show->setFont(f);
+        m_show->setFont(Theme::figures(44, true));
         l->addWidget(m_show);
         m_min = new QSpinBox;
         m_min->setRange(0, 999);

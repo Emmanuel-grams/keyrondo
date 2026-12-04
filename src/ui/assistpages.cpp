@@ -366,9 +366,7 @@ AssistOverview::AssistOverview(AssistModel *m, QWidget *parent) : QWidget(parent
     m_rates = new QLabel;
     m_delay = new QLabel;
     for (QLabel *x : {m_hand, m_sent}) {
-        QFont mono(QStringLiteral("Consolas"));
-        mono.setPointSizeF(10);
-        x->setFont(mono);
+        x->setFont(Theme::figures(13));
     }
     lf->addRow(Theme::dim(QStringLiteral("Your hand holds")), m_hand);
     lf->addRow(Theme::dim(QStringLiteral("Programs see")), m_sent);

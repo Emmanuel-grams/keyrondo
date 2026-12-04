@@ -17,7 +17,7 @@ struct Look {
     int scale = 100;                                   // percent
     QString contrast = QStringLiteral("windows");      // windows, normal, high
     QString colors = QStringLiteral("normal");         // normal, easy: without red against green
-    QString font;                                      // empty: Segoe UI
+    QString font;                                      // empty: EG Tessel
     bool ring = false;                                 // a thick frame around what has the focus
     QString motion = QStringLiteral("windows");        // windows, normal, less
     bool operator==(const Look &) const = default;

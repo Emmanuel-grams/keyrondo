@@ -82,9 +82,7 @@ TextPage::TextPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     m_abbr = new QLineEdit;
     m_abbr->setPlaceholderText(QStringLiteral("Abbreviation"));
     m_abbr->setFixedWidth(240);
-    QFont mono(QStringLiteral("Consolas"));
-    mono.setPointSizeF(11);
-    m_abbr->setFont(mono);
+    m_abbr->setFont(Theme::code(15));
     m_problem = new QLabel;
     m_problem->setProperty("error", true);
     r1->addWidget(m_abbr);
@@ -272,9 +270,7 @@ ActivityPage::ActivityPage(FormContext *c, QWidget *parent) : QWidget(parent), m
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(2000);
     m_log->setProperty("well", true);
-    QFont mono(QStringLiteral("Consolas"));
-    mono.setPointSizeF(9.5);
-    m_log->setFont(mono);
+    m_log->setFont(Theme::code());
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"));
     split->addWidget(box(QStringLiteral("Log"), m_log, clear));
     split->setSizes({360, 300});

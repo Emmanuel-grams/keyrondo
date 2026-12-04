@@ -14,7 +14,16 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QResource>
+#include <QMap>
+#include <QStyleHints>
 #include <QScrollBar>
+#include <QStatusBar>
+#include <QListWidget>
+#include <QPointer>
+#include <QToolButton>
+#include <QPainter>
+#include <utility>
+#include <algorithm>
 #include <cstring>
 
 #include "auto/check.h"
@@ -78,6 +87,34 @@ struct Quiet : Output {
 };
 
 static int failures = 0;
+// Every text is in the app's type (EG Tessel, unless someone chose another under Accessibility), but icons (Segoe Fluent
+// Icons, or MDL2 Assets on an older Windows). Title bars, file dialogs and the tray's tooltip are drawn by Windows.
+static QMap<QString, QStringList> g_otherFonts;  // family: where it was seen
+static void checkFonts(QWidget *top, const char *where) {
+    auto look = [&](QWidget *x) {
+        const QString fam = QFontInfo(x->font()).family();
+        if (fam == Theme::family() || fam.startsWith(QLatin1String("Segoe Fluent")) || fam.startsWith(QLatin1String("Segoe MDL2"))) return;
+        QStringList &l = g_otherFonts[fam];
+        const QString s = QStringLiteral("%1 %2 '%3'").arg(QLatin1String(where), QLatin1String(x->metaObject()->className()), x->objectName());
+        if (!l.contains(s)) l << s;
+    };
+    look(top);
+    for (QWidget *x : top->findChildren<QWidget *>())
+        if (x->isVisibleTo(top)) look(x);
+}
+// Windows gives lists, menus, tooltips, the status bar and message boxes a font of their own (Segoe UI); the app's must win
+static QStringList classFonts() {
+    QStringList wrong;
+    for (const char *c : {"QAbstractItemView", "QListView", "QTreeView", "QTableView", "QHeaderView", "QMenu", "QMenuBar", "QTipLabel", "QStatusBar", "QMessageBox", "QComboBox", "QDockWidgetTitle", "QMdiSubWindowTitleBar"})
+        if (const QString f = QFontInfo(QApplication::font(c)).family(); f != Theme::family()) wrong << QStringLiteral("%1 %2").arg(QLatin1String(c), f);
+    QMenu m;
+    QTreeWidget t;
+    QListWidget l;
+    QStatusBar b;
+    for (const auto &[name, f] : {std::pair{"a menu", QApplication::font(&m)}, {"a tree", QApplication::font(&t)}, {"a list", QApplication::font(&l)}, {"a status bar", QApplication::font(&b)}, {"a tooltip", QToolTip::font()}})
+        if (QFontInfo(f).family() != Theme::family()) wrong << QStringLiteral("%1 %2").arg(QLatin1String(name), QFontInfo(f).family());
+    return wrong;
+}
 #define CHECK(x) \
     do { \
         if (!(x)) { \
@@ -1575,6 +1612,49 @@ int main(int argc, char **argv) {
             shot(qPrintable(QStringLiteral("28-osd-") + QLatin1String(face)), &osd);
         }
         osd.hide();
+        // notifications of its own, in its type, where Windows' would be in Segoe UI
+        {
+            const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+            auto make = [](const QString &title, const QString &text) {
+                auto *n = new Notice(title, text);
+                n->setAttribute(Qt::WA_DontShowOnScreen);
+                n->appear();
+                return QPointer<Notice>(n);
+            };
+            auto gap = [](const QWidget *upper, const QWidget *lower) { return lower->geometry().top() - upper->geometry().bottom() - 1; };
+            auto atBottom = [&](const QWidget *n) { return avail.bottom() - n->geometry().bottom() == 15 && avail.right() - n->geometry().right() == 15; };
+            QPointer<Notice> first = make(QStringLiteral("Backup finished"), QStringLiteral("142 files were copied to the folder Backup in 3 min 12 s, and 3 were left out because they were open."));
+            QTest::qWait(400);
+            shot("76-notice", first);
+            checkFonts(first, "a notice");
+            CHECK(first->windowFlags().testFlags(Qt::Tool | Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint) && first->testAttribute(Qt::WA_ShowWithoutActivating));
+            CHECK(atBottom(first) && avail.contains(first->geometry()));
+            // newer ones come in below
+            QPointer<Notice> second = make(QStringLiteral("Keyrondo is still running"), QStringLiteral("Its icon is in the notification area. Quit with File > Quit."));
+            QTest::qWait(50);
+            CHECK(atBottom(second) && gap(first, second) == 8);
+            // four at most: the oldest goes
+            QList<QPointer<Notice>> more;
+            for (int k = 1; k <= 3; ++k) more << make(QStringLiteral("Notice %1").arg(k), {});
+            QTest::qWait(50);
+            CHECK(!first && second && atBottom(more[2]) && gap(more[1], more[2]) == 8 && gap(second, more[0]) == 8);
+            // when one goes, the others move down
+            more[2]->close();
+            QTest::qWait(50);
+            CHECK(!more[2] && atBottom(more[1]) && gap(more[0], more[1]) == 8);
+            // a click on it does what it says, and it goes; its close button only closes it
+            int clicks = 0;
+            for (Notice *n : {more[0].data(), more[1].data()}) QObject::connect(n, &Notice::clicked, n, [&] { ++clicks; });
+            QTest::mouseClick(more[1], Qt::LeftButton, {}, QPoint(40, 20));
+            QTest::qWait(50);
+            CHECK(clicks == 1 && !more[1] && atBottom(more[0]));
+            if (QToolButton *x = more[0] ? more[0]->findChild<QToolButton *>() : nullptr) x->click();
+            QTest::qWait(50);
+            CHECK(clicks == 1 && !more[0] && atBottom(second));
+            if (second) second->close();
+            QTest::qWait(50);
+            CHECK(!second);
+        }
         CHECK(FrameHud::text(60, true, 5, 0, 0, {QStringLiteral("fps")}) == FrameHud::text(144, true, 5, 0, 0, {QStringLiteral("fps")}));
         CHECK(!FrameHud::text(60, true, 5, 2, 0, {QStringLiteral("frame"), QStringLiteral("missed")}).contains(QLatin1String("missed")));
         open("Key combo");
@@ -1611,6 +1691,7 @@ int main(int argc, char **argv) {
         int nameless = 0, unreachable = 0, seen = 0;
         auto audit = [&](QWidget *top, const char *where) {
             QCoreApplication::processEvents();
+            checkFonts(top, where);
             for (QWidget *x : top->findChildren<QWidget *>()) {
                 const bool button = qobject_cast<QAbstractButton *>(x);
                 const bool field = qobject_cast<QLineEdit *>(x) || qobject_cast<QComboBox *>(x) || qobject_cast<QAbstractItemView *>(x) || qobject_cast<QPlainTextEdit *>(x) || x->inherits("KeyboardView");
@@ -1625,7 +1706,7 @@ int main(int argc, char **argv) {
                     ++nameless;
                     qWarning() << "no name:" << where << x->metaObject()->className() << x->objectName() << x->toolTip().left(40) << (x->parentWidget() ? x->parentWidget()->metaObject()->className() : "");
                 }
-                if (x->focusPolicy() == Qt::NoFocus) {
+                if (x->focusPolicy() == Qt::NoFocus && !x->objectName().startsWith(QLatin1String("caption"))) {  // the window's buttons: by Alt+Space, as in every window
                     ++unreachable;
                     qWarning() << "not by keyboard:" << where << x->metaObject()->className() << x->objectName() << n.left(40);
                 }
@@ -2049,6 +2130,82 @@ int main(int argc, char **argv) {
                 CHECK(gear->text().trimmed() == QLatin1String("Settings") && gear->accessibleName() == QLatin1String("Settings"));
             }
         }
+        // The top row is the title bar: Keyrondo's title before ☰, Settings then Find anything, and the window's buttons at the
+        // right end, side by side; Windows' caption is gone, its frame stays
+        {
+            auto at = [&](const QWidget *x) { return QRect(x->mapTo(&w, QPoint()), x->size()); };
+            auto *title = w.findChild<QLabel *>(QStringLiteral("windowTitle"));
+            auto *menu = w.findChild<QToolButton *>(QStringLiteral("menuButton"));
+            auto *gear = w.findChild<QToolButton *>(QStringLiteral("settingsButton"));
+            auto *find = w.findChild<QToolButton *>(QStringLiteral("findButton"));
+            auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
+            auto *row = w.findChild<QWidget *>(QStringLiteral("topRow"));
+            auto *pad = w.findChild<QWidget *>(QStringLiteral("topPad"));
+            QList<QAbstractButton *> caps;
+            for (QAbstractButton *b : w.findChildren<QAbstractButton *>())
+                if (b->objectName().startsWith(QLatin1String("caption"))) caps << b;
+            std::sort(caps.begin(), caps.end(), [&](QAbstractButton *a, QAbstractButton *b) { return at(a).x() < at(b).x(); });
+            CHECK(title && menu && gear && find && tabs && row && pad && caps.size() == 3);
+            if (title && menu && gear && find && tabs && row && pad && caps.size() == 3) {
+                w.setPage(0);
+                CHECK(settled());
+                CHECK(title->text() == w.windowTitle() && title->isVisible() && at(title).right() < at(menu).left());
+                CHECK(at(gear).right() < at(find).left() && at(find).right() < at(caps[0]).left());
+                CHECK(caps[0]->accessibleName() == QLatin1String("Minimize") && caps[1]->accessibleName() == QLatin1String("Maximize") && caps[2]->accessibleName() == QLatin1String("Close"));
+                bool side = at(caps[2]).right() == w.width() - 1 && at(caps[0]).top() == at(row).top();
+                for (int i = 0; i < 3; ++i) side = side && caps[i]->width() == 46 && (i == 0 || at(caps[i - 1]).right() + 1 == at(caps[i]).left());
+                CHECK(side);
+                const HWND h = HWND(w.winId());
+                const LONG style = GetWindowLongW(h, GWL_STYLE);
+                CHECK((style & WS_SYSMENU) && (style & WS_MAXIMIZEBOX) && (style & WS_THICKFRAME));  // Alt+Space, snapping, sizing
+                // what Windows hears from each part
+                auto hit = [&](const QPoint &local) {
+                    POINT pt{LONG(std::lround(local.x() * w.devicePixelRatioF())), LONG(std::lround(local.y() * w.devicePixelRatioF()))};
+                    ClientToScreen(h, &pt);
+                    return int(SendMessageW(h, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)));
+                };
+                int tabsEnd = at(tabs).left();  // the last tab that is there: the others belong to the other sides
+                for (int t = 0; t < tabs->count(); ++t)
+                    if (tabs->isTabVisible(t)) tabsEnd = qMax(tabsEnd, at(tabs).left() + tabs->tabRect(t).right());
+                const struct { const char *what; QPoint p; int want; } parts[] = {
+                    {"the title", at(title).center(), HTCAPTION},
+                    {"beside the tabs", QPoint((tabsEnd + at(gear).left()) / 2, Theme::H_TOP - 12), HTCAPTION},
+                    {"left of the title", QPoint(6, 20), HTCAPTION},
+                    {"a tab", at(tabs).topLeft() + tabs->tabRect(0).center(), HTCLIENT},
+                    {"the menu", at(menu).center(), HTCLIENT},
+                    {"Settings", at(gear).center(), HTCLIENT},
+                    {"minimise", at(caps[0]).center(), HTCLIENT},
+                    {"maximise", at(caps[1]).center(), HTMAXBUTTON},
+                    {"close", at(caps[2]).center(), HTCLIENT},
+                    {"the top edge", QPoint(w.width() / 2, 2), HTTOP},
+                    {"the top left corner", QPoint(3, 2), HTTOPLEFT},
+                    {"a page", QPoint(w.width() / 2, 300), HTCLIENT},
+                };
+                for (const auto &x : parts)
+                    if (const int got = hit(x.p); got != x.want) ++failures, qWarning("FAILED: Windows hears %d from %s at %d,%d, not %d", got, x.what, x.p.x(), x.p.y(), x.want);
+                // close turns red under the pointer, with a white cross
+                QEnterEvent in(QPointF(20, 20), QPointF(20, 20), QPointF(caps[2]->mapToGlobal(QPoint(20, 20))));
+                QCoreApplication::sendEvent(caps[2], &in);
+                QTest::qWait(30);
+                shot("77-title-bar", row);
+                const QImage red = caps[2]->grab().toImage();
+                const QColor c = red.pixelColor(3, 3);
+                CHECK(std::abs(c.red() - 0xc4) < 6 && std::abs(c.green() - 0x2b) < 6 && std::abs(c.blue() - 0x1c) < 6);
+                QEvent out(QEvent::Leave);
+                QCoreApplication::sendEvent(caps[2], &out);
+                // maximised and back: the row stays inside the screen, and everything returns to its exact size
+                const QRect was = w.geometry(), central = w.centralWidget()->geometry(), tabsWere = at(tabs);
+                w.showMaximized();
+                QTest::qWait(150);
+                CHECK(w.isMaximized() && caps[1]->accessibleName() == QLatin1String("Restore"));
+                qInfo("maximised: %d px over the screen's top edge are kept free", pad->height());
+                CHECK(pad->height() > 0 && pad->height() < 20 && hit(QPoint(w.width() / 2, 2)) != HTTOP);
+                w.showNormal();
+                QTest::qWait(150);
+                CHECK(!w.isMaximized() && caps[1]->accessibleName() == QLatin1String("Maximize") && pad->height() == 0);
+                CHECK(w.geometry() == was && w.centralWidget()->geometry() == central && at(tabs) == tabsWere);
+            }
+        }
         // Start with Windows, in the ☰ menu beside Settings, says what Windows has (only read here: the test changes nothing)
         {
             QAction *ww = nullptr;
@@ -2150,10 +2307,10 @@ int main(int argc, char **argv) {
             const QRect central = w.centralWidget()->geometry();
             bar->trigger();
             QTest::qWait(60);
-            CHECK(w.menuBar()->isVisible());
+            CHECK(w.bar() && w.bar()->isVisible() && w.bar()->mapTo(&w, QPoint()).y() >= Theme::H_TOP);  // under the top row, which is the title bar
             bar->trigger();
             QTest::qWait(60);
-            CHECK(!w.menuBar()->isVisible() && w.centralWidget()->geometry() == central);
+            CHECK(!w.bar()->isVisible() && w.centralWidget()->geometry() == central);
         }
         // the sides, there and back: the tabs change without a line gliding between the two rows
         w.setSide(true);
@@ -2260,6 +2417,39 @@ int main(int argc, char **argv) {
             CHECK(form.values() == r->defaults(def.id));  // just showing it changes nothing
         }
     for (const QString &s : std::as_const(stray.seen)) ++failures, qWarning("FAILED: shown before it had a place, as a window of its own: %s", qPrintable(s));
+    // ---- type: EG Tessel everywhere (the pages above were checked as they were pictured)
+    {
+        CHECK(Theme::family() == QLatin1String("EG Tessel"));
+        for (auto it = g_otherFonts.cbegin(); it != g_otherFonts.cend(); ++it)
+            ++failures, qWarning("FAILED: in %s, not the app's type: %s", qPrintable(it.key()), qPrintable(it.value().join(QStringLiteral(" | "))));
+        for (const QString &x : classFonts()) ++failures, qWarning("FAILED: Windows' font for %s", qPrintable(x));
+        // also after Windows changes its colours, which makes Qt read its fonts again
+        const Qt::ColorScheme was = QGuiApplication::styleHints()->colorScheme();
+        QGuiApplication::styleHints()->setColorScheme(was == Qt::ColorScheme::Light ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        QTest::qWait(300);
+        for (const QString &x : classFonts()) ++failures, qWarning("FAILED: after a change of colours, Windows' font for %s", qPrintable(x));
+        QGuiApplication::styleHints()->setColorScheme(was);
+        QTest::qWait(300);
+        // numbers that change in place (times, counters, line numbers) keep their width; in code, 0 and O differ
+        // (large: at 13 px a 1 and a 0 of the plain type round to the same 7 px)
+        QFont plain = Theme::font(Theme::Type::Body);
+        plain.setPixelSize(48);
+        const QFontMetricsF body(plain), fig(Theme::figures(48)), code(Theme::code(48));
+        CHECK(body.horizontalAdvance(QStringLiteral("1111")) != body.horizontalAdvance(QStringLiteral("0000")));  // or the next two prove nothing
+        CHECK(fig.horizontalAdvance(QStringLiteral("1111")) == fig.horizontalAdvance(QStringLiteral("0000")));
+        CHECK(code.horizontalAdvance(QStringLiteral("1111")) == code.horizontalAdvance(QStringLiteral("0000")));
+        auto drawn = [](const QFont &f) {
+            QImage i(80, 80, QImage::Format_ARGB32);
+            i.fill(Qt::white);
+            QPainter p(&i);
+            p.setFont(f);
+            p.setPen(Qt::black);
+            p.drawText(i.rect(), Qt::AlignCenter, QStringLiteral("0"));
+            return i;
+        };
+        CHECK(drawn(Theme::figures(48)) != drawn(Theme::code(48)));  // the slashed zero
+        qInfo("type: checked");
+    }
     qInfo("%d actions, %d triggers, %d conditions, %d key functions; %d failures", int(actionDefs().all().size()) - 1, int(triggerDefs().all().size()), int(conditionDefs().all().size()), int(functionDefs().all().size()) - 1, failures);
     return failures ? 1 : 0;
 }

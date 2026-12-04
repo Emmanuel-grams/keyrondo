@@ -112,11 +112,10 @@ void CodeColors::highlightBlock(const QString &t) {
 }
 
 CodeEdit::CodeEdit(QWidget *parent) : QPlainTextEdit(parent) {
-    QFont mono(QStringLiteral("Consolas"));
-    mono.setPointSizeF(10);
+    const QFont mono = Theme::code(13);
     setFont(mono);
     setLineWrapMode(NoWrap);
-    setTabStopDistance(QFontMetricsF(mono).horizontalAdvance(QLatin1Char(' ')) * 4);
+    setTabStopDistance(QFontMetricsF(mono).horizontalAdvance(QStringLiteral("0000")));  // EG Tessel's space is narrow: four figures
     m_gutter = new Gutter(this);
     m_colors = new CodeColors(document());
     const auto width = [this] { setViewportMargins(gutter(), 0, 0, 0); };
@@ -149,7 +148,7 @@ void CodeEdit::mark(int line) {
 
 int CodeEdit::gutter() const {
     const int digits = qMax(2, int(QString::number(blockCount()).size()));
-    return 14 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
+    return 14 + fontMetrics().horizontalAdvance(QString(digits, QLatin1Char('0')));
 }
 
 void CodeEdit::resizeEvent(QResizeEvent *e) {

@@ -39,13 +39,88 @@
 #include "ui/whatsnew.h"
 #include "version.h"
 
+#include <QAbstractButton>
+#include <QPainter>
+#include <QVariantAnimation>
+#include <QtGui/qpa/qplatformwindow_p.h>
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <windowsx.h>
 #include <mmsystem.h>
 #include <shellapi.h>
 #include <wtsapi32.h>
 
 static QSettings uiSettings(Library *lib) { return QSettings(lib->dir() + QStringLiteral("/window.ini"), QSettings::IniFormat); }
+
+// Minimise, maximise and close, at the right end of the top row, which is the title bar (see applyFrame): 46 px wide and
+// as high as the row, square, with Segoe Fluent Icons' glyphs, like Windows' own; close turns red under the pointer. Not in
+// the Tab order: Alt+Space has them, as in every window.
+class CaptionButton : public QAbstractButton {
+public:
+    enum Kind { Min, Max, Close };
+    explicit CaptionButton(Kind k) : m_kind(k) {
+        setObjectName(k == Close ? QStringLiteral("captionClose") : QStringLiteral("caption"));
+        setFocusPolicy(Qt::NoFocus);
+        setFixedSize(46, Theme::H_TOP - 1);  // the row's line stays under them
+        setMaximized(false);
+        m_fade.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_hover = v.toDouble();
+            update();
+        });
+    }
+    void setMaximized(bool on) {
+        m_restore = on;
+        setAccessibleName(m_kind == Min ? QStringLiteral("Minimize") : m_kind == Close ? QStringLiteral("Close") : on ? QStringLiteral("Restore") : QStringLiteral("Maximize"));
+        update();
+    }
+    // the pointer is over it where Windows looks (over maximise, for its snap layouts): Qt doesn't see it there
+    void setHot(bool on) {
+        if (m_hot == on) return;
+        m_hot = on;
+        fadeTo(on || underMouse());
+    }
+    double hover() const { return m_hover; }
+    void setDim(bool on) {
+        m_dim = on;
+        update();
+    }
+
+protected:
+    void enterEvent(QEnterEvent *) override { fadeTo(1); }
+    void leaveEvent(QEvent *) override { fadeTo(m_hot); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const bool close = m_kind == Close, down = isDown();
+        const QColor red(0xc4, 0x2b, 0x1c);
+        if (down) p.fillRect(rect(), close ? QColor(0xc4, 0x2b, 0x1c, 225) : Theme::pressed());
+        else if (m_hover > 0) p.fillRect(rect(), close ? Theme::alpha(red, m_hover) : Theme::alpha(Theme::hover(), Theme::hover().alphaF() * m_hover));
+        const QColor ink = m_dim ? Theme::TEXT_DIM : Theme::TEXT;  // dimmer while another window is in front, as Windows does
+        p.setPen(close ? Theme::blend(ink, Qt::white, down ? 1 : m_hover) : ink);
+        p.setFont(Theme::iconFont(10));
+        static const char16_t glyphs[] = {0xE921, 0xE922, 0xE8BB};
+        p.drawText(rect(), Qt::AlignCenter, QString(QChar(m_kind == Max && m_restore ? char16_t(0xE923) : glyphs[m_kind])));
+    }
+
+private:
+    void fadeTo(double to) {
+        m_fade.stop();
+        if (!Motion::on() || !isVisible()) {
+            m_hover = to;
+            update();
+            return;
+        }
+        m_fade.setStartValue(m_hover);
+        m_fade.setEndValue(to);
+        m_fade.setDuration(to > m_hover ? Motion::FASTER : Motion::FAST);
+        m_fade.start();
+    }
+    Kind m_kind;
+    bool m_restore = false, m_hot = false, m_dim = false;
+    double m_hover = 0;
+    QVariantAnimation m_fade;
+};
 
 MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_e(engine), m_ctx{lib, engine, {}, nullptr, {}, nullptr, nullptr}, m_autoCtx{lib, engine, {}, nullptr, QStringLiteral("auto"), nullptr, nullptr}, m_rec(engine), m_hud(engine, &m_rec), m_gameTest(engine), m_frameHud(engine) {
     setWindowTitle(QStringLiteral("Keyrondo") + (Win::selfElevated() ? QStringLiteral(" (administrator)") : QString()));
@@ -164,13 +239,23 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     auto *cl = new QVBoxLayout(central);
     cl->setContentsMargins(0, 0, 0, 0);
     cl->setSpacing(0);
-    auto *top = new QWidget;
+    m_topPad = new QWidget;
+    m_topPad->setObjectName(QStringLiteral("topPad"));
+    m_topPad->setAttribute(Qt::WA_StyledBackground);
+    m_topPad->setFixedHeight(0);
+    cl->addWidget(m_topPad);
+    auto *top = m_topRow = new QWidget;
     top->setObjectName(QStringLiteral("topRow"));
     top->setAttribute(Qt::WA_StyledBackground);
     top->setFixedHeight(Theme::H_TOP);
     auto *tl = new QHBoxLayout(top);
-    tl->setContentsMargins(6, 0, 4, 0);
+    tl->setContentsMargins(14, 0, 0, 0);
     tl->setSpacing(8);
+    // the window's title, where Windows' was: dimmer while another window is in front
+    m_title = Theme::label(windowTitle(), Theme::Type::Strong);
+    m_title->setObjectName(QStringLiteral("windowTitle"));
+    connect(this, &QWidget::windowTitleChanged, m_title, &QLabel::setText);
+    tl->addWidget(m_title, 0, Qt::AlignVCenter);
     m_menuBtn = Theme::iconButton(QStringLiteral("menu"), QStringLiteral("Menu (Alt)"), 16);
     m_menuBtn->setObjectName(QStringLiteral("menuButton"));
     m_menuBtn->setFixedSize(36, 30);
@@ -204,15 +289,6 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     tl->addSpacing(4);
     tl->addWidget(m_tabs, 1, Qt::AlignBottom);
     m_tabLine = new Motion::TabLine(m_tabs);
-    // Find anything, beside Settings: the field for every command, page, tool and macro
-    auto *find = Theme::iconButton(QStringLiteral("search"), QStringLiteral("Find anything (Ctrl+Shift+P)"), 16);
-    find->setObjectName(QStringLiteral("findButton"));
-    find->setAccessibleName(QStringLiteral("Find anything"));
-    find->setFocusPolicy(Qt::TabFocus);
-    find->setCursor(Qt::PointingHandCursor);
-    find->setFixedSize(34, 31);
-    connect(find, &QToolButton::clicked, this, &MainWindow::findAnything);
-    tl->addWidget(find, 0, Qt::AlignBottom);
     // Settings, where it can always be seen: not only in the ☰ menu
     auto *settings = new QToolButton;
     settings->setObjectName(QStringLiteral("settingsButton"));
@@ -227,7 +303,32 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
     settings->setFixedHeight(31);  // as high as the tabs, so that its words stand on their line
     connect(settings, &QToolButton::clicked, this, [this] { SettingsDialog(&m_ctx, this).exec(); });
     tl->addWidget(settings, 0, Qt::AlignBottom);
+    // Find anything, after Settings: the field for every command, page, tool and macro
+    auto *find = Theme::iconButton(QStringLiteral("search"), QStringLiteral("Find anything (Ctrl+Shift+P)"), 16);
+    find->setObjectName(QStringLiteral("findButton"));
+    find->setAccessibleName(QStringLiteral("Find anything"));
+    find->setFocusPolicy(Qt::TabFocus);
+    find->setCursor(Qt::PointingHandCursor);
+    find->setFixedSize(34, 31);
+    connect(find, &QToolButton::clicked, this, &MainWindow::findAnything);
+    tl->addWidget(find, 0, Qt::AlignBottom);
+    // the window's buttons: Windows' caption is gone (applyFrame)
+    m_min = new CaptionButton(CaptionButton::Min);
+    m_max = new CaptionButton(CaptionButton::Max);
+    m_close = new CaptionButton(CaptionButton::Close);
+    connect(m_min, &QAbstractButton::clicked, this, &QWidget::showMinimized);
+    connect(m_max, &QAbstractButton::clicked, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+    connect(m_close, &QAbstractButton::clicked, this, &QWidget::close);
+    auto *caps = new QHBoxLayout;  // side by side, as Windows' are
+    caps->setSpacing(0);
+    for (CaptionButton *x : {m_min, m_max, m_close}) caps->addWidget(x, 0, Qt::AlignTop);
+    tl->addLayout(caps);
     cl->addWidget(top);
+    // the menu bar (Alt, or View > Menu bar) comes under the top row
+    m_bar = new QMenuBar;
+    m_bar->setNativeMenuBar(false);
+    m_bar->hide();
+    cl->addWidget(m_bar);
     const QSize room = screen()->availableGeometry().size();
     if (room.width() < 1300 || room.height() < 640) {  // everything bigger, or a small screen: what doesn't fit can be scrolled to
         auto *area = new QScrollArea;
@@ -364,7 +465,7 @@ MainWindow::MainWindow(Library *lib, Engine *engine, bool tray) : m_lib(lib), m_
         updateBadge();
         if (i.newer() && m_tray && !isVisible() && m_lib->setting(QStringLiteral("updateTold")).toString() != i.version) {
             m_lib->setSetting(QStringLiteral("updateTold"), i.version);
-            m_tray->showMessage(QStringLiteral("Keyrondo %1 is available").arg(i.version), QStringLiteral("Open Keyrondo to install it."), Theme::appIcon());
+            Notice::post(QStringLiteral("Keyrondo %1 is available").arg(i.version), QStringLiteral("Open Keyrondo to install it."), [this] { bringUp(); });
         }
     });
     if (tray) {
@@ -500,14 +601,14 @@ QAction *MainWindow::act(QMenu *m, const QString &text, const QKeySequence &key,
 }
 
 QMenu *MainWindow::topMenu(const QString &title) {
-    QMenu *m = menuBar()->addMenu(title);
+    QMenu *m = m_bar->addMenu(title);
     m_mainMenu->addMenu(m);
     const int at = int(title.indexOf(QLatin1Char('&')));
     if (at >= 0 && at + 1 < title.size()) {  // Alt and its letter open it, also while the bar is hidden
         auto *k = new QShortcut(QKeySequence(QStringLiteral("Alt+") + title.at(at + 1).toUpper()), this);
         connect(k, &QShortcut::activated, this, [this, m] {
             showMenuBar(true);
-            QTimer::singleShot(0, this, [this, m] { menuBar()->setActiveAction(m->menuAction()); });
+            QTimer::singleShot(0, this, [this, m] { m_bar->setActiveAction(m->menuAction()); });
         });
         m_menuKeys << k;
     }
@@ -515,7 +616,7 @@ QMenu *MainWindow::topMenu(const QString &title) {
 }
 
 void MainWindow::showMenuBar(bool on) {
-    menuBar()->setVisible(on);
+    m_bar->setVisible(on);
     for (QShortcut *k : std::as_const(m_menuKeys)) k->setEnabled(!on);  // the bar has its own then
 }
 
@@ -526,8 +627,8 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     else if (e->type() == QEvent::KeyRelease && m_altAlone && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Alt && o == windowHandle()) {
         m_altAlone = false;
         if (!m_menuBarAct->isChecked()) {
-            showMenuBar(!menuBar()->isVisible());
-            if (menuBar()->isVisible() && !menuBar()->actions().isEmpty()) menuBar()->setActiveAction(menuBar()->actions().first());
+            showMenuBar(!m_bar->isVisible());
+            if (m_bar->isVisible() && !m_bar->actions().isEmpty()) m_bar->setActiveAction(m_bar->actions().first());
             return true;
         }
     }
@@ -924,6 +1025,7 @@ void MainWindow::applyCustom() {
 
 void MainWindow::showEvent(QShowEvent *e) {
     QMainWindow::showEvent(e);
+    if (!m_framed) applyFrame();
     if (m_intro) {
         m_intro = false;
         if (m_lib->setting(QStringLiteral("intro"), true).toBool()) intro();
@@ -989,7 +1091,8 @@ void MainWindow::show_(const QJsonObject &r) {
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     } else if (k == QLatin1String("osd")) say(r.value("text").toString(), int(r.value("ms").toDouble(2000)));
-    else if (k == QLatin1String("notify") && m_tray) m_tray->showMessage(r.value("title").toString(), r.value("text").toString(), Theme::appIcon());
+    // not from the tests' window, which has no tray icon: they would show it on the real screen
+    else if (k == QLatin1String("notify") && m_tray) Notice::post(r.value("title").toString(), r.value("text").toString(), [this] { bringUp(); });
     else if (k == QLatin1String("said")) {
         if (m_lib->setting(QStringLiteral("accShowSounds")).toBool()) m_osd.showText(QStringLiteral("“%1”").arg(r.value("text").toString()), 3000);
     } else if (k == QLatin1String("sound")) {
@@ -1060,9 +1163,85 @@ void MainWindow::command(const QStringList &args) {
     if (!shown) bringUp();
 }
 
+// The top row is the title bar. Windows keeps the window's frame, shadow, rounded corners, snapping and animations, and
+// gives the caption's room to the window (as in Freepad): the client area reaches up over it. Maximised, the window reaches
+// a little beyond the screen's top edge, and the pad keeps the row inside.
+void MainWindow::applyFrame() {
+    auto *nw = windowHandle() ? windowHandle()->nativeInterface<QNativeInterface::Private::QWindowsWindow>() : nullptr;
+    if (!nw) return;
+    const UINT dpi = GetDpiForWindow(reinterpret_cast<HWND>(winId()));
+    RECT r{};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    const QMargins want(0, int(r.top), 0, 0);  // r.top is negative: the caption and the edge above it
+    if (nw->customMargins() != want) {
+        // Qt makes the window bigger or smaller by the difference: wanted the first time only, when what is inside
+        // keeps its size; later the window keeps its place and size (another screen's DPI, for example)
+        m_keepRect = m_framed;
+        nw->setCustomMargins(want);
+        m_keepRect = false;
+    }
+    m_framed = true;
+    const int beyond = isMaximized() ? qRound((-r.top - GetSystemMetricsForDpi(SM_CYCAPTION, dpi)) / devicePixelRatioF()) : 0;
+    m_topPad->setFixedHeight(qMax(0, beyond));
+    m_max->setMaximized(isMaximized());
+}
+
+bool MainWindow::isCaption(const QPoint &local) const {
+    QWidget *c = childAt(local);
+    if (c == m_title || c == m_topRow || c == m_topPad) return true;
+    if (c == m_tabs || c == m_tabLine) return m_tabs->tabAt(m_tabs->mapFrom(this, local)) < 0;  // beside the tabs
+    return false;
+}
+
 bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result) {
     const MSG *m = static_cast<MSG *>(message);
     if (m->message == WM_SETTINGCHANGE && m->wParam == SPI_SETSTICKYKEYS) m_e->rebuild();
+    switch (m->message) {
+    case WM_NCHITTEST: {  // what Windows does with the pointer here: move the window, size it, show its snap layouts
+        if (!m_framed || isFullScreen()) break;
+        POINT at{GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam)};
+        ScreenToClient(m->hwnd, &at);
+        const QPoint local = (QPointF(at.x, at.y) / devicePixelRatioF()).toPoint();
+        if (!rect().contains(local)) break;  // the other edges are Windows' own
+        if (!isMaximized() && local.y() < 5) {
+            *result = local.x() < 10 ? HTTOPLEFT : local.x() >= width() - 10 ? HTTOPRIGHT : HTTOP;
+            return true;
+        }
+        if (m_max->isVisible() && QRect(m_max->mapTo(this, QPoint()), m_max->size()).contains(local)) {
+            *result = HTMAXBUTTON;  // Windows 11 shows its snap layouts for it
+            return true;
+        }
+        if (isCaption(local)) {
+            *result = HTCAPTION;
+            return true;
+        }
+        break;
+    }
+    case WM_NCMOUSEMOVE: m_max->setHot(m->wParam == HTMAXBUTTON); break;
+    case WM_NCMOUSELEAVE:
+    case WM_MOUSEMOVE: m_max->setHot(false); break;
+    case WM_NCLBUTTONDOWN:
+        if (m->wParam == HTMAXBUTTON) {
+            m_max->setDown(true);
+            *result = 0;
+            return true;
+        }
+        break;
+    case WM_NCLBUTTONUP:
+        if (m->wParam == HTMAXBUTTON) {
+            m_max->setDown(false);
+            m_max->setHot(false);
+            isMaximized() ? showNormal() : showMaximized();
+            *result = 0;
+            return true;
+        }
+        break;
+    case WM_WINDOWPOSCHANGING:
+        if (m_keepRect) reinterpret_cast<WINDOWPOS *>(m->lParam)->flags |= SWP_NOSIZE | SWP_NOMOVE;
+        break;
+    case WM_DPICHANGED: QTimer::singleShot(0, this, &MainWindow::applyFrame); break;
+    default: break;
+    }
     return QMainWindow::nativeEvent(type, message, result);
 }
 
@@ -1079,7 +1258,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
         hide();
         if (!m_lib->setting(QStringLiteral("toldTray")).toBool()) {
             m_lib->setSetting(QStringLiteral("toldTray"), true);
-            m_tray->showMessage(QStringLiteral("Keyrondo is still running"), QStringLiteral("Its icon is in the notification area. Quit with File > Quit."), Theme::appIcon());
+            Notice::post(QStringLiteral("Keyrondo is still running"), QStringLiteral("Its icon is in the notification area. Quit with File > Quit."), [this] { bringUp(); });
         }
         return;
     }
@@ -1098,7 +1277,19 @@ void MainWindow::quit() {
 
 void MainWindow::changeEvent(QEvent *e) {
     QMainWindow::changeEvent(e);
-    if (e->type() == QEvent::ActivationChange && isActiveWindow()) QApplication::setWindowIcon(Theme::appIcon());
+    if (e->type() == QEvent::ActivationChange) {
+        if (isActiveWindow()) QApplication::setWindowIcon(Theme::appIcon());
+        // the title and the window's buttons are dimmer while another window is in front, as Windows' are
+        if (m_title->property("dim").toBool() == isActiveWindow()) {
+            m_title->setProperty("dim", !isActiveWindow());
+            m_title->style()->unpolish(m_title);
+            m_title->style()->polish(m_title);
+        }
+        for (CaptionButton *x : {m_min, m_max, m_close}) x->setDim(!isActiveWindow());
+    } else if (e->type() == QEvent::WindowStateChange && m_framed) {
+        applyFrame();
+        QTimer::singleShot(0, this, &MainWindow::applyFrame);  // Windows has the last word on the size
+    }
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e) {

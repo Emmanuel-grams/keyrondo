@@ -10,17 +10,24 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QPainter>
 #include <QScreen>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <tuple>
+#include <utility>
 
 #include "core/defs.h"
 #include "engine/winutil.h"
 #include "ui/access.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 
 void FloatFrame::setFace(const QString &face, int opacity) {
     m_face = face;
@@ -300,6 +307,125 @@ void Osd::showText(const QString &t, int ms) {
     m_timer.start(qBound(200, int(ms * m_times), 600000));
 }
 
+// ------------------------------------------------------------------------------------------------ Notice
+static QList<QPointer<Notice>> g_shown, g_waiting;
+
+// What Windows itself asks before it shows a notification: not over a game or a presentation filling the screen
+static bool screenFree() {
+    QUERY_USER_NOTIFICATION_STATE s{};
+    if (FAILED(SHQueryUserNotificationState(&s))) return true;
+    return s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_APP;
+}
+
+static void arrange() {  // the newest at the bottom, above the taskbar; older ones move up
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    if (!screen) return;
+    const QRect r = screen->availableGeometry();
+    int y = r.y() + r.height() - 15;  // 15 px from the edges, 8 between
+    for (qsizetype i = g_shown.size() - 1; i >= 0; --i) {
+        Notice *n = g_shown[i];
+        if (!n) continue;
+        y -= n->height();
+        n->move(r.x() + r.width() - 15 - n->width(), y);
+        y -= 8;
+    }
+}
+
+Notice *Notice::post(const QString &title, const QString &text, const std::function<void()> &clicked) {
+    auto *n = new Notice(title, text);
+    if (clicked) connect(n, &Notice::clicked, n, clicked);
+    if (screenFree()) {
+        n->appear();
+        return n;
+    }
+    g_waiting << n;
+    static QTimer *wait = nullptr;  // runs only while something waits
+    if (!wait) {
+        wait = new QTimer(qApp);
+        wait->setInterval(2000);
+        QObject::connect(wait, &QTimer::timeout, wait, [] {
+            if (!screenFree()) return;
+            wait->stop();
+            const auto all = std::exchange(g_waiting, {});
+            for (Notice *x : all)
+                if (x) x->appear();
+        });
+    }
+    if (!wait->isActive()) wait->start();
+    return n;
+}
+
+Notice::Notice(const QString &title, const QString &text) : FloatFrame(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
+    setObjectName(QStringLiteral("notice"));
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_DeleteOnClose);
+    setAccessibleName(title);
+    setCursor(Qt::PointingHandCursor);
+    setFixedWidth(360);
+    m_said = text.isEmpty() ? title : title + QStringLiteral(". ") + text;
+    auto *l = new QHBoxLayout(this);
+    l->setContentsMargins(16, 14, 10, 14);
+    l->setSpacing(12);
+    auto *icon = new QLabel;
+    icon->setPixmap(Theme::appIcon().pixmap(32, 32));
+    l->addWidget(icon, 0, Qt::AlignTop);
+    auto *words = new QVBoxLayout;
+    words->setSpacing(2);
+    for (const auto &[s, t, dim] : {std::tuple{title, Theme::Type::Strong, false}, {text, Theme::Type::Body, true}}) {
+        if (s.isEmpty()) continue;
+        QLabel *x = Theme::label(s, t, dim);
+        x->setTextFormat(Qt::PlainText);  // what a macro says is said as it is
+        x->setWordWrap(true);
+        words->addWidget(x);
+    }
+    l->addLayout(words, 1);
+    QToolButton *close = Theme::iconButton(QStringLiteral("close"), QStringLiteral("Close"), 12);
+    close->setCursor(Qt::ArrowCursor);
+    connect(close, &QToolButton::clicked, this, &QWidget::close);
+    l->addWidget(close, 0, Qt::AlignTop);
+    m_timer.setSingleShot(true);
+    connect(&m_timer, &QTimer::timeout, this, &QWidget::close);
+}
+
+void Notice::appear() {
+    adjustSize();
+    g_shown << this;
+    g_shown.removeAll(nullptr);
+    while (g_shown.size() > 4) g_shown.takeFirst()->close();
+    arrange();
+    clickThrough(this, false);
+    show();
+    Motion::popIn(this);
+    Access::announce(this, m_said);
+    m_timer.start(7000);
+}
+
+void Notice::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Theme::BORDER, 1));
+    p.setBrush(Theme::PANEL_2);
+    const double r = Theme::R_FLOAT * qMin(1.6, Theme::corners());
+    p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+}
+
+void Notice::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() != Qt::LeftButton || !rect().contains(e->position().toPoint())) return;
+    emit clicked();
+    close();
+}
+
+void Notice::enterEvent(QEnterEvent *) { m_timer.stop(); }
+void Notice::leaveEvent(QEvent *) { m_timer.start(4000); }
+
+void Notice::closeEvent(QCloseEvent *e) {
+    g_shown.removeAll(this);
+    g_waiting.removeAll(this);
+    arrange();
+    FloatFrame::closeEvent(e);
+}
+
 // ------------------------------------------------------------------------------------------------ RecordHud
 RecordHud::RecordHud(Engine *e, Recorder *r) : FloatFrame(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus), m_e(e), m_rec(r) {
     setObjectName(QStringLiteral("hud"));
@@ -316,6 +442,7 @@ RecordHud::RecordHud(Engine *e, Recorder *r) : FloatFrame(nullptr, Qt::Tool | Qt
     m_text = new QLabel;
     m_text->setMinimumWidth(220);
     m_text->setProperty("timecode", true);
+    m_text->setFont(Theme::figures(13));
     m_stop = new QPushButton(QStringLiteral("Stop"));
     m_stop->setProperty("accent", true);
     m_stop->setFocusPolicy(Qt::NoFocus);

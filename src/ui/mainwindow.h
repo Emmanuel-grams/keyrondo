@@ -29,6 +29,8 @@
 #include "ui/popups.h"
 #include "ui/updatedialog.h"
 
+class QMenuBar;
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -150,6 +152,14 @@ private:
     QAction *m_suspendAct = nullptr, *m_timelineAct = nullptr, *m_gamesAct = nullptr, *m_menuBarAct = nullptr;
     QMenu *topMenu(const QString &title);        // in the menu bar and behind ☰
     void showMenuBar(bool on);
+    // The top row is the title bar: Windows' caption is gone, its frame, shadow and snapping stay (applyFrame)
+    void applyFrame();
+    bool isCaption(const QPoint &local) const;   // what drags the window: the title, the row's empty parts
+    QWidget *m_topRow = nullptr, *m_topPad = nullptr;  // the pad: a maximised window reaches a little beyond the screen
+    QLabel *m_title = nullptr;
+    class CaptionButton *m_min = nullptr, *m_max = nullptr, *m_close = nullptr;
+    QMenuBar *m_bar = nullptr;                   // under the top row; never QMainWindow's, which would sit above it
+    bool m_framed = false, m_keepRect = false;
     QToolButton *m_menuBtn = nullptr;
     QMenu *m_mainMenu = nullptr;
     QList<QShortcut *> m_menuKeys;               // Alt+F and the others, while the menu bar is hidden
@@ -163,6 +173,7 @@ private:
     bool m_newsLooked = false;                   // whether "What's new" is due was looked at, the first time the window showed
 public:
     Toast *toast() const { return m_toast; }
+    QMenuBar *bar() const { return m_bar; }
     CommandPalette *palette() const { return m_palette; }
     GestureTrail *trail() const { return m_trail.get(); }
     void findAnything();                         // Ctrl+Shift+P, F1

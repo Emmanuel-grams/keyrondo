@@ -549,7 +549,7 @@ void D::desktop(Registry &r) {
     // ---- system
     add("sys.osd", "Show a message on screen", "System", "comment", {lines("text", "Text", "Hello"), num("ms", "For", 2000).sfx("ms")}, [](J p, LibP) { return D::txt(p, "text"); },
         [](Run &run, const Action &a) { run.host.show({{"kind", "osd"}, {"text", run.text(a.p, "text")}, {"ms", run.num(a.p, "ms", 2000)}}); }, "Small, over everything, without taking the focus");
-    add("sys.notify", "Windows notification", "System", "bell", {text("title", "Title", "Keyrondo"), text("text", "Text")}, [](J p, LibP) { return D::txt(p, "text"); },
+    add("sys.notify", "Notification", "System", "bell", {text("title", "Title", "Keyrondo"), text("text", "Text")}, [](J p, LibP) { return D::txt(p, "text"); },
         [](Run &run, const Action &a) { run.host.show({{"kind", "notify"}, {"title", run.text(a.p, "title")}, {"text", run.text(a.p, "text")}}); });
     add("sys.message", "Message box", "System", "info", {text("title", "Title", "Keyrondo"), lines("text", "Text"), choice("buttons", "Buttons", {{"ok", "OK"}, {"okcancel", "OK, Cancel"}, {"yesno", "Yes, No"}}), of(PT::Var, "var", "Store the answer in").hint("ok, cancel, yes or no")}, [](J p, LibP) { return D::txt(p, "text"); },
         [](Run &run, const Action &a) {

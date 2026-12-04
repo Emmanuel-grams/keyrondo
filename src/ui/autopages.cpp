@@ -32,11 +32,6 @@
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
-static QFont mono(double pt = 9.5) {
-    QFont f(QStringLiteral("Consolas"));
-    f.setPointSizeF(pt);
-    return f;
-}
 
 static QTreeWidget *tree(const QStringList &cols) {
     auto *t = new QTreeWidget;
@@ -115,7 +110,7 @@ static void look(const QString &name, const QVariant &v, QWidget *parent) {
     auto *l = new QVBoxLayout(d);
     auto *e = new QPlainTextEdit(v.typeId() == QMetaType::QVariantMap || v.typeId() == QMetaType::QVariantList ? ExprLib::jsonText(v, true) : Expr::toStr(v));
     e->setReadOnly(true);
-    e->setFont(mono());
+    e->setFont(Theme::code());
     l->addWidget(e);
     d->show();
 }
@@ -136,7 +131,7 @@ RunPanel::RunPanel(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) {
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(1000);
-    m_log->setFont(mono());
+    m_log->setFont(Theme::code());
     m_log->setProperty("well", true);
     m_log->setAccessibleName(QStringLiteral("What it said"));
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"), 13);
@@ -710,7 +705,7 @@ ScriptPage::ScriptPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c
     m_out = new QPlainTextEdit;
     m_out->setReadOnly(true);
     m_out->setMaximumBlockCount(5000);
-    m_out->setFont(mono());
+    m_out->setFont(Theme::code());
     m_out->setPlaceholderText(QStringLiteral("What it writes appears here"));
     m_out->setAccessibleName(QStringLiteral("Output"));
     auto *clear = Theme::iconButton(QStringLiteral("delete"), QStringLiteral("Clear"), 13);
@@ -1146,7 +1141,7 @@ void DataPage::editVariable(const QString &name) {
     const QVariant old = m_c->engine->globals().value(name);
     const bool json = old.typeId() == QMetaType::QVariantList || old.typeId() == QMetaType::QVariantMap || old.typeId() == qMetaTypeId<Table>();
     auto *t = new QPlainTextEdit(json ? ExprLib::jsonText(old, true) : Expr::toStr(old));
-    t->setFont(mono());
+    t->setFont(Theme::code());
     auto *k = new QComboBox;
     k->addItem(QStringLiteral("Text"), 0);
     k->addItem(QStringLiteral("Number"), 1);

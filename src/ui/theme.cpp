@@ -232,6 +232,21 @@ QFont font(Type t) {
     return f;
 }
 
+QFont figures(int px, bool bold) {
+    QFont f;
+    f.setFamily(family());
+    f.setPixelSize(px);
+    if (bold) f.setWeight(QFont::Bold);
+    f.setFeature(QFont::Tag("tnum"), 1);
+    return f;
+}
+
+QFont code(int px) {
+    QFont f = figures(px);
+    f.setFeature(QFont::Tag("zero"), 1);
+    return f;
+}
+
 void type(QWidget *w, Type t) {
     static const char *const names[] = {"caption", "body", "strong", "subtitle", "title", "display"};
     w->setProperty("type", QLatin1String(names[int(t)]));
@@ -522,11 +537,12 @@ QRadioButton:disabled { color: @text3; }
 QLabel[panelTitle="true"] { color: @text2; font-weight: 600; padding: 6px 8px; }
 QFrame[panel="true"] { background: @panel; border: 1px solid @line; border-radius: 10px; }
 QFrame[panel="true"] QLabel { background: transparent; }
-QLabel[timecode="true"] { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 13px; color: @text; }
+QLabel[timecode="true"] { color: @text; }
 QLabel[dim="true"] { color: @text2; }
 QLabel[hint="true"] { color: @text3; }
 QLabel[error="true"] { color: @bad; }
 QWidget#topRow { background: @window; border-bottom: 1px solid @line; }
+QWidget#topPad { background: @window; }  /* over it, a maximised window goes beyond the screen */
 QToolButton#menuButton { padding: 0; border-radius: 6px; }
 QToolButton#settingsButton { color: @text2; padding: 2px 10px 7px 8px; }  /* its words on the tabs' line */
 QToolButton#settingsButton:hover { color: @text; }
@@ -672,6 +688,14 @@ void apply(QApplication &app) {
         css = out;
     }
     app.setStyleSheet(css);
+    // Windows gives some kinds of controls a font of their own (lists, trees and tables, menus, tooltips, the status
+    // bar, message boxes), which wins over the app's: they get the app's family too, at the size Windows gives them.
+    // After the style sheet: setting one hands Windows' fonts out again.
+    for (const char *c : {"QAbstractItemView", "QMenu", "QMenuBar", "QTipLabel", "QStatusBar", "QMessageBox", "QDockWidgetTitle", "QMdiSubWindowTitleBar"}) {
+        QFont f = QApplication::font(c);
+        f.setFamilies({family()});
+        QApplication::setFont(f, c);
+    }
     static bool once = false;
     if (!once) {
         once = true;
