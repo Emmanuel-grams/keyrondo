@@ -13,6 +13,7 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include "core/signing.h"
 #include "version.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -22,6 +23,8 @@
 
 static constexpr qint64 MOST = 400ll << 20;      // no installer is this big
 static constexpr qint64 MOST_JSON = 2ll << 20;
+static constexpr qint64 MOST_SIG = 64 << 10;
+static const QLatin1String OWN_REPO("Emmanuel-grams/keyrondo");  // where Keyrondo's releases are, signed
 
 static const QRegularExpression &installerRe() {
     static const QRegularExpression re(QStringLiteral("^Keyrondo-Setup-(\\d+(?:\\.\\d+){0,3})\\.exe$"), QRegularExpression::CaseInsensitiveOption);
@@ -111,6 +114,36 @@ UpdateInfo Updater::fromManifest(const QJsonObject &o, const QString &base, cons
     return i;
 }
 
+bool Updater::ownReleases(const QString &source) {
+    QString v;
+    return classify(source, &v) == GitHub && v.compare(OWN_REPO, Qt::CaseInsensitive) == 0;
+}
+
+// The signature is over latest.json exactly as it was published; only then is it read.
+UpdateInfo Updater::fromSigned(const QByteArray &manifest, const QByteArray *signature, bool mustBeSigned, const QString &base, const QString &source, QString *err) {
+    if (signature && !Signing::isSignature(*signature)) signature = nullptr;  // a web page where it would be: none
+    QString who, e;
+    if (signature && !Signing::check(manifest, *signature, Signing::trusted(), &who, &e)) {
+        *err = QStringLiteral("This update can't be trusted, so it isn't installed. %1").arg(e);
+        return {};
+    }
+    if (!signature && mustBeSigned) {
+        *err = QStringLiteral("This update isn't signed with Keyrondo's release key, so it isn't installed.");
+        return {};
+    }
+    QByteArray b = manifest;
+    if (b.startsWith("\xEF\xBB\xBF")) b = b.mid(3);
+    QJsonParseError pe;
+    const auto d = QJsonDocument::fromJson(b, &pe);
+    if (pe.error != QJsonParseError::NoError) {
+        *err = QStringLiteral("latest.json can't be read: %1").arg(pe.errorString());
+        return {};
+    }
+    UpdateInfo i = fromManifest(d.object(), base, source, err);
+    if (err->isEmpty()) i.signedBy = who;
+    return i;
+}
+
 UpdateInfo Updater::fromFolder(const QString &folder, QString *err) {
     QFileInfo fi(folder);
     QString manifest = folder + QStringLiteral("/latest.json"), dir = folder;
@@ -125,20 +158,16 @@ UpdateInfo Updater::fromFolder(const QString &folder, QString *err) {
     const QString shown = QDir::toNativeSeparators(dir);
     QFile f(manifest);
     if (f.open(QIODevice::ReadOnly)) {
-        QByteArray b = f.read(MOST_JSON);
-        if (b.startsWith("\xEF\xBB\xBF")) b = b.mid(3);
-        QJsonParseError e;
-        const auto d = QJsonDocument::fromJson(b, &e);
-        if (e.error != QJsonParseError::NoError) {
-            *err = QStringLiteral("latest.json can't be read: %1").arg(e.errorString());
-            return {};
-        }
-        return fromManifest(d.object(), dir, shown, err);
+        const QByteArray b = f.read(MOST_JSON);
+        QFile s(manifest + QStringLiteral(".sig"));
+        QByteArray sig;
+        const bool has = s.open(QIODevice::ReadOnly) && (sig = s.read(MOST_SIG), true);
+        return fromSigned(b, has ? &sig : nullptr, false, dir, shown, err);
     }
     UpdateInfo best;
     for (const QFileInfo &x : QDir(dir).entryInfoList({QStringLiteral("Keyrondo-Setup-*.exe")}, QDir::Files)) {
         const auto m = installerRe().match(x.fileName());
-        if (m.hasMatch() && (best.version.isEmpty() || newerThan(m.captured(1), best.version))) best = {m.captured(1), x.absoluteFilePath(), {}, {}, x.lastModified().toString(QStringLiteral("yyyy-MM-dd")), shown, x.size()};
+        if (m.hasMatch() && (best.version.isEmpty() || newerThan(m.captured(1), best.version))) best = {m.captured(1), x.absoluteFilePath(), {}, {}, x.lastModified().toString(QStringLiteral("yyyy-MM-dd")), shown, x.size(), {}};
     }
     if (best.version.isEmpty()) *err = QStringLiteral("There's no Keyrondo-Setup-<version>.exe in\n%1").arg(shown);
     return best;
@@ -183,12 +212,19 @@ void Updater::check(const QString &source) {
         if (v.endsWith(QLatin1Char('/'))) url = QUrl(v + QStringLiteral("latest.json"));
         fetch(url, "application/json", [this, url](const QByteArray &b, int, const QString &e) {
             if (!e.isEmpty()) return emit checked({}, e);
+            QByteArray plain = b;
+            if (plain.startsWith("\xEF\xBB\xBF")) plain = plain.mid(3);
             QJsonParseError pe;
-            const auto d = QJsonDocument::fromJson(b, &pe);
+            QJsonDocument::fromJson(plain, &pe);
             if (pe.error != QJsonParseError::NoError) return emit checked({}, QStringLiteral("What's at that address isn't an update manifest."));
-            QString err;
-            const UpdateInfo i = fromManifest(d.object(), url.toString(), url.toString(), &err);
-            emit checked(i, err);
+            QUrl sig = url;
+            sig.setPath(url.path() + QStringLiteral(".sig"));
+            fetch(sig, "application/octet-stream", [this, url, b](const QByteArray &sb, int st, const QString &se) {
+                if (!se.isEmpty() && st < 400) return emit checked({}, QStringLiteral("The signature beside latest.json can't be fetched: %1").arg(se));
+                QString err;
+                const UpdateInfo i = fromSigned(b, st < 400 ? &sb : nullptr, false, url.toString(), url.toString(), &err);
+                emit checked(i, err);
+            });
         });
         return;
     }
@@ -207,7 +243,7 @@ void Updater::check(const QString &source) {
     }
 }
 
-UpdateInfo Updater::fromGitHub(const QJsonObject &rel, const QString &repo, QUrl *manifest, QString *err) {
+UpdateInfo Updater::fromGitHub(const QJsonObject &rel, const QString &repo, QUrl *manifest, QUrl *signature, QString *err) {
     UpdateInfo i;
     for (const auto &x : rel.value(QStringLiteral("assets")).toArray()) {
         const QJsonObject a = x.toObject();
@@ -220,6 +256,7 @@ UpdateInfo Updater::fromGitHub(const QJsonObject &rel, const QString &repo, QUrl
             i.sha256 = dg.startsWith(QLatin1String("sha256:")) ? dg.mid(7) : QString();
             i.version = m.captured(1);  // not the release's name: what's offered has to be what's installed
         } else if (name == QLatin1String("latest.json")) *manifest = QUrl(url);
+        else if (name == QLatin1String("latest.json.sig")) *signature = QUrl(url);
     }
     if (i.location.isEmpty()) {
         *err = QStringLiteral("The latest release of %1 has no Keyrondo-Setup-<version>.exe.").arg(repo);
@@ -236,14 +273,39 @@ void Updater::checkGitHub(const QString &repo) {
         if (st == 404) return emit checked({}, QStringLiteral("There's no published release in the GitHub repository %1.").arg(repo));
         if (st == 403 || st == 429) return emit checked({}, QStringLiteral("GitHub doesn't answer more update checks from this network just now. Try again in an hour."));
         if (!e.isEmpty()) return emit checked({}, e);
-        QUrl manifest;
+        QUrl manifest, sig;
         QString err;
-        const UpdateInfo i = fromGitHub(QJsonDocument::fromJson(b).object(), repo, &manifest, &err);
-        if (!err.isEmpty() || !i.sha256.isEmpty() || manifest.isEmpty()) return emit checked(i, err);
-        fetch(manifest, "application/json", [this, i](const QByteArray &mb, int, const QString &) {
-            UpdateInfo j = i;
-            j.sha256 = QJsonDocument::fromJson(mb).object().value(QStringLiteral("sha256")).toString().trimmed().toLower();
-            emit checked(j, {});
+        const UpdateInfo i = fromGitHub(QJsonDocument::fromJson(b).object(), repo, &manifest, &sig, &err);
+        if (!err.isEmpty()) return emit checked(i, err);
+        const bool must = ownReleases(repo);
+        if (!must && sig.isEmpty()) {  // a repository of someone else's, as it always was
+            if (!i.sha256.isEmpty() || manifest.isEmpty()) return emit checked(i, err);
+            fetch(manifest, "application/json", [this, i](const QByteArray &mb, int, const QString &) {
+                UpdateInfo j = i;
+                j.sha256 = QJsonDocument::fromJson(mb).object().value(QStringLiteral("sha256")).toString().trimmed().toLower();
+                emit checked(j, {});
+            });
+            return;
+        }
+        // signed: what's offered is what latest.json says, notes and all; the release's page isn't signed
+        if (manifest.isEmpty()) return emit checked({}, QStringLiteral("The latest release of %1 has no latest.json, so it can't be verified and isn't installed.").arg(repo));
+        fetch(manifest, "application/json", [this, i, sig, must, manifest](const QByteArray &mb, int, const QString &me) {
+            if (!me.isEmpty()) return emit checked({}, me);
+            auto finish = [this, i, mb, must, manifest](const QByteArray *sb) {
+                QString e;
+                UpdateInfo j = fromSigned(mb, sb, must, manifest.toString(), i.source, &e);
+                if (!e.isEmpty()) return emit checked({}, e);
+                if (installerName(j.location).compare(installerName(i.location), Qt::CaseInsensitive) != 0)
+                    return emit checked({}, QStringLiteral("latest.json names another installer than the release has, so nothing is installed."));
+                j.location = i.location;
+                if (j.date.isEmpty()) j.date = i.date;
+                emit checked(j, {});
+            };
+            if (sig.isEmpty()) return finish(nullptr);
+            fetch(sig, "application/octet-stream", [this, finish](const QByteArray &sb, int, const QString &se) {
+                if (!se.isEmpty()) return emit checked({}, QStringLiteral("The release's signature can't be fetched: %1").arg(se));
+                finish(&sb);
+            });
         });
     });
 }

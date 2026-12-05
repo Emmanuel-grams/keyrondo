@@ -5,6 +5,7 @@
 #include <QString>
 
 #include "core/keys.h"
+#include "engine/clock.h"
 
 // Marks everything Keyrondo sends, so its own hooks can leave it alone.
 constexpr quintptr EG_SIGNATURE = 0xE6ACC0DE;
@@ -51,9 +52,10 @@ public:
 
 // To one window in the background, as window messages: it doesn't have to be in front, and the keyboard and the pointer
 // stay the user's. Programs that read the keyboard or the mouse directly (most games) get nothing. Any thread.
+// stop: the run's, so that waiting for a slow window never holds a stop up.
 class PostOutput : public Output {
 public:
-    explicit PostOutput(quintptr hwnd);
+    explicit PostOutput(quintptr hwnd, const Clock::Signal *stop = nullptr);
     bool gone() const { return m_gone; }  // the window was closed
     void key(Keys::Code c, bool down) override;
     void button(Keys::Code c, bool down) override;
@@ -65,6 +67,8 @@ public:
 
 private:
     bool post(quintptr to, unsigned msg, quintptr w, qintptr l);
+    void keepUp(quintptr to);            // until that window has taken what came before
+    const Clock::Signal *m_stop;
     quintptr focus();                    // what takes keys in it
     quintptr under(QPoint *client);      // the child window at the pointer, and where that is in it
     quintptr mouseKeys() const;          // MK_ flags

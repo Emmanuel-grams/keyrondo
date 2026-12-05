@@ -30,6 +30,7 @@
 #include "core/frames.h"
 #include "core/interchange.h"
 #include "core/pad.h"
+#include "core/signing.h"
 #include "core/updater.h"
 #include "engine/engine.h"
 #include "engine/gametest.h"
@@ -3566,12 +3567,14 @@ private slots:
     }
     void updateGitHub() {
         auto asset = [](const char *name, const char *digest) { return QJsonObject{{"name", name}, {"browser_download_url", QStringLiteral("https://github.com/a/b/releases/download/x/") + QLatin1String(name)}, {"size", 1234}, {"digest", QLatin1String(digest)}}; };
-        QUrl man;
+        QUrl man, sig;
         QString err;
-        UpdateInfo i = Updater::fromGitHub({{"tag_name", "v77"}, {"body", "what's new"}, {"published_at", "2026-12-01T10:00:00Z"}, {"assets", QJsonArray{asset("source.zip", ""), asset("Keyrondo-Setup-9.1.0.exe", "sha256:ABCDEF"), asset("latest.json", "")}}}, QStringLiteral("a/b"), &man, &err);
+        UpdateInfo i = Updater::fromGitHub({{"tag_name", "v77"}, {"body", "what's new"}, {"published_at", "2026-12-01T10:00:00Z"}, {"assets", QJsonArray{asset("source.zip", ""), asset("Keyrondo-Setup-9.1.0.exe", "sha256:ABCDEF"), asset("latest.json", "")}}}, QStringLiteral("a/b"), &man, &sig, &err);
         QVERIFY(err.isEmpty() && i.version == QLatin1String("9.1.0") && i.sha256 == QLatin1String("abcdef") && i.size == 1234 && i.date == QLatin1String("2026-12-01") && i.notes == QLatin1String("what's new"));
-        QVERIFY(man.toString().endsWith(QLatin1String("latest.json")));
-        i = Updater::fromGitHub({{"tag_name", "v9"}, {"assets", QJsonArray{asset("EGPlayer-Setup-9.1.0.exe", "")}}}, QStringLiteral("a/b"), &man, &err);
+        QVERIFY(man.toString().endsWith(QLatin1String("latest.json")) && sig.isEmpty());
+        i = Updater::fromGitHub({{"tag_name", "v77"}, {"assets", QJsonArray{asset("Keyrondo-Setup-9.1.0.exe", ""), asset("latest.json", ""), asset("latest.json.sig", "")}}}, QStringLiteral("a/b"), &man, &sig, &err);
+        QVERIFY(err.isEmpty() && sig.toString().endsWith(QLatin1String("/latest.json.sig")));
+        i = Updater::fromGitHub({{"tag_name", "v9"}, {"assets", QJsonArray{asset("EGPlayer-Setup-9.1.0.exe", "")}}}, QStringLiteral("a/b"), &man, &sig, &err);
         QVERIFY(!err.isEmpty() && i.version.isEmpty());
     }
     static UpdateInfo checkIt(Updater &u, const QString &src, QString *err) {
@@ -3702,6 +3705,116 @@ private slots:
         QVERIFY2(err.contains(QLatin1String("no published release")), qPrintable(err));
         checkIt(u, QStringLiteral("https://github.com/cli/cli/blob/trunk/README.md"), &err);
         QVERIFY(!err.isEmpty());
+    }
+    // ------------------------------------------------------------------------------------------- the release key
+    void signing() {
+        using namespace Signing;
+        Key a, b;
+        QByteArray da, db;
+        QVERIFY(generate(&a, &da) && generate(&b, &db));
+        a.name = QStringLiteral("a"), b.name = QStringLiteral("b");
+        QVERIFY(a.publicKey.size() == 64 && da.size() == 32 && valid(a) && valid(b));
+        QVERIFY(a.id().size() == 16 && a.id() != b.id());
+        QVERIFY(!valid({QStringLiteral("x"), QByteArray(64, 7)}));  // not a point on the curve
+        const QByteArray data = "{ \"version\": \"9.9.0\" }";
+        const QByteArray s = sign(a, da, data);
+        QCOMPARE(s.size(), 64);
+        QVERIFY(verify(a, data, s));
+        QVERIFY(!verify(b, data, s));          // another key
+        QVERIFY(!verify(a, data + ' ', s));    // changed by one space
+        QByteArray t = s;
+        t[40] = char(t[40] ^ 1);
+        QVERIFY(!verify(a, data, t));
+        QVERIFY(sign(a, db, data).isEmpty());  // a private half that isn't a's
+        // the file beside latest.json
+        QString who, err;
+        const QByteArray file = signatureFile(a, s);
+        QVERIFY(isSignature(file) && !isSignature("<html>hello</html>") && !isSignature("{}"));
+        QVERIFY2(check(data, file, {b, a}, &who, &err) && who == QLatin1String("a"), qPrintable(err));
+        QVERIFY(!check(data + 'x', file, {a}, &who, &err) && err.contains(QLatin1String("doesn't match")));
+        QVERIFY(!check(data, file, {b}, &who, &err) && err.contains(QLatin1String("doesn't know")));
+        QVERIFY(!check(data, "junk", {a}, &who, &err) && err.contains(QLatin1String("can't be read")));
+        // the key file: the private half only with the passphrase, and nothing of it in the open
+        const QJsonObject kf = keyFile(a, da, QStringLiteral("correct horse battery"), 1000);
+        QVERIFY(!kf.isEmpty() && !QJsonDocument(kf).toJson().contains(da.toBase64()) && !QJsonDocument(kf).toJson().contains(da.toHex()));
+        Key back;
+        QByteArray d;
+        QVERIFY(!openKeyFile(kf, &back, &d, QStringLiteral("correct horse batterY"), &err) && d.isEmpty() && err.contains(QLatin1String("passphrase")));
+        QVERIFY2(openKeyFile(kf, &back, &d, QStringLiteral("correct horse battery"), &err), qPrintable(err));
+        QVERIFY(d == da && back.publicKey == a.publicKey && back.name == QLatin1String("a"));
+        QVERIFY(openKeyFile(kf, &back, nullptr, {}, &err) && back.id() == a.id());  // its public half needs no passphrase
+        QJsonObject bad = kf;  // another public half under it
+        bad[QStringLiteral("public")] = QString::fromLatin1(b.publicKey.toBase64());
+        QVERIFY(!openKeyFile(bad, &back, &d, QStringLiteral("correct horse battery"), &err) && err.contains(QLatin1String("damaged")));
+        bad[QStringLiteral("id")] = b.id();  // … with its id too: the seal belongs to a's
+        QVERIFY(!openKeyFile(bad, &back, &d, QStringLiteral("correct horse battery"), &err));
+        bad = kf;
+        bad.remove(QStringLiteral("format"));
+        QVERIFY(!openKeyFile(bad, &back, nullptr, {}, &err) && err.contains(QLatin1String("isn't a Keyrondo release key")));
+        // two keys from the same passphrase are sealed differently
+        QVERIFY(keyFile(a, da, QStringLiteral("correct horse battery"), 1000).value(QStringLiteral("secret")) != kf.value(QStringLiteral("secret")));
+    }
+    void releaseKeys() {  // the two built into Keyrondo: the main one and the spare
+        const QList<Signing::Key> k = Signing::trusted();
+        QCOMPARE(k.size(), 2);
+        QVERIFY(k[0].id() != k[1].id() && k[0].name != k[1].name);
+        for (const Signing::Key &x : k) QVERIFY2(Signing::valid(x), qPrintable(x.name));
+    }
+    void updateSigned() {
+        Signing::Key k, o;
+        QByteArray d, od;
+        QVERIFY(Signing::generate(&k, &d) && Signing::generate(&o, &od));
+        k.name = QStringLiteral("test"), o.name = QStringLiteral("other");
+        Signing::trustForTesting({k});
+        auto again = qScopeGuard([] { Signing::trustForTesting({}); });
+        const QByteArray exe = big(2 << 20), man = manifest(exe), sig = Signing::signatureFile(k, Signing::sign(k, d, man));
+        QString err;
+        // Keyrondo's own releases have to be signed
+        QVERIFY(Updater::ownReleases(QStringLiteral("Emmanuel-grams/keyrondo")) && Updater::ownReleases(QStringLiteral("https://github.com/emmanuel-grams/Keyrondo")));
+        QVERIFY(!Updater::ownReleases(QStringLiteral("someone/keyrondo")) && !Updater::ownReleases(QStringLiteral("D:/releases")) && !Updater::ownReleases(QStringLiteral("https://example.com/Emmanuel-grams/keyrondo")));
+        Updater::fromSigned(man, nullptr, true, QStringLiteral("https://e.com/latest.json"), QStringLiteral("s"), &err);
+        QVERIFY(err.contains(QLatin1String("isn't signed")));
+        const QByteArray page = "<html>not found</html>";  // where the signature would be: counts as none
+        Updater::fromSigned(man, &page, true, QStringLiteral("https://e.com/latest.json"), QStringLiteral("s"), &err);
+        QVERIFY(err.contains(QLatin1String("isn't signed")));
+        err.clear();
+        UpdateInfo i = Updater::fromSigned(man, &sig, true, QStringLiteral("https://e.com/latest.json"), QStringLiteral("s"), &err);
+        QVERIFY2(err.isEmpty() && i.signedBy == QLatin1String("test") && i.version == QLatin1String("9.9.0") && i.notes == QLatin1String("New"), qPrintable(err));
+        QCOMPARE(i.sha256, QString::fromLatin1(QCryptographicHash::hash(exe, QCryptographicHash::Sha256).toHex()));
+        const QByteArray bom = "\xEF\xBB\xBF" + man;  // the signature is over the file as it is, mark and all
+        Updater::fromSigned(bom, &sig, false, QStringLiteral("D:/r"), QStringLiteral("s"), &err);
+        QVERIFY(err.contains(QLatin1String("doesn't match")));
+        // in a folder
+        QTemporaryDir src, to;
+        put(src.path() + QStringLiteral("/Keyrondo-Setup-9.9.0.exe"), exe);
+        put(src.path() + QStringLiteral("/latest.json"), man);
+        Updater u;
+        i = checkIt(u, src.path(), &err);
+        QVERIFY2(err.isEmpty() && i.version == QLatin1String("9.9.0") && i.signedBy.isEmpty(), qPrintable(err));  // a folder of your own may be unsigned
+        put(src.path() + QStringLiteral("/latest.json.sig"), sig);
+        i = checkIt(u, src.path(), &err);
+        QVERIFY2(err.isEmpty() && i.signedBy == QLatin1String("test"), qPrintable(err));
+        QVERIFY(!loadIt(u, i, to.path(), &err).isEmpty() && err.isEmpty());
+        put(src.path() + QStringLiteral("/latest.json"), QByteArray(man).replace("9.9.0", "9.9.1"));  // changed after it was signed
+        checkIt(u, src.path(), &err);
+        QVERIFY2(err.contains(QLatin1String("isn't installed")) && err.contains(QLatin1String("doesn't match")), qPrintable(err));
+        put(src.path() + QStringLiteral("/latest.json"), man);
+        put(src.path() + QStringLiteral("/latest.json.sig"), Signing::signatureFile(o, Signing::sign(o, od, man)));  // a key Keyrondo doesn't know
+        checkIt(u, src.path(), &err);
+        QVERIFY2(err.contains(QLatin1String("doesn't know")), qPrintable(err));
+        // on the web: latest.json.sig beside latest.json
+        Web web;
+        web.files = {{"/d/latest.json", man}, {"/d/latest.json.sig", sig}, {"/d/Keyrondo-Setup-9.9.0.exe", exe}};
+        i = checkIt(u, web.at("/d/latest.json"), &err);
+        QVERIFY2(err.isEmpty() && i.signedBy == QLatin1String("test"), qPrintable(err));
+        QVERIFY(web.asked.contains(QStringLiteral("/d/latest.json.sig")));
+        QVERIFY(!loadIt(u, i, to.path(), &err).isEmpty() && err.isEmpty());
+        web.files[QStringLiteral("/d/latest.json.sig")] = Signing::signatureFile(o, Signing::sign(o, od, man));
+        checkIt(u, web.at("/d/latest.json"), &err);
+        QVERIFY2(err.contains(QLatin1String("doesn't know")), qPrintable(err));
+        web.files.remove(QStringLiteral("/d/latest.json.sig"));  // none: a source of your own may be unsigned
+        i = checkIt(u, web.at("/d/latest.json"), &err);
+        QVERIFY2(err.isEmpty() && i.signedBy.isEmpty() && i.version == QLatin1String("9.9.0"), qPrintable(err));
     }
     void updateInstaller() {
         const QStringList a = Updater::installerArgs({QStringLiteral("/TRAY=1"), QStringLiteral("/DATA=C:\\my data")});
@@ -4427,6 +4540,53 @@ private slots:
         QVERIFY(spy[0][2].toString().contains(QLatin1String("EG no such window 7c2")));
         QCOMPARE(out->log(), QString());
         DestroyWindow(w);
+    }
+    void stopsIntoBackgroundWindowAtOnce() {  // F over and over into a slow window in the background: stopped, nothing more arrives and nothing stays down
+        static std::atomic<int> downs{0}, ups{0};
+        downs = 0, ups = 0;
+        std::atomic<HWND> win{nullptr};
+        std::atomic<DWORD> tid{0};
+        std::thread other([&] {  // a program of its own, with its own messages
+            WNDCLASSW sc{};
+            sc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+                if (m == WM_KEYDOWN && w == 'F') ++downs, Sleep(1);  // that takes its time over each key
+                if (m == WM_KEYUP && w == 'F') ++ups;
+                return DefWindowProcW(h, m, w, l);
+            };
+            sc.hInstance = GetModuleHandleW(nullptr);
+            sc.lpszClassName = L"EGTestSlow";
+            RegisterClassW(&sc);
+            const HWND h = CreateWindowExW(WS_EX_NOACTIVATE, sc.lpszClassName, L"EG background 7c4", WS_OVERLAPPEDWINDOW, -20000, -20000, 300, 200, nullptr, nullptr, sc.hInstance, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            tid = GetCurrentThreadId();
+            win = h;
+            MSG msg;
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            DestroyWindow(h);
+        });
+        QTRY_VERIFY(win.load() != nullptr);
+        Macro &m = add({tap("F")}, PlayMode::Toggle);  // until it's stopped
+        m.play.into = QStringLiteral("EG background 7c4");
+        const QString id = m.id;
+        eng->rebuild();
+        out->clear();
+        eng->startMacro(id, {});
+        QTest::qWait(300);
+        eng->stopAll();
+        QTRY_VERIFY(eng->runs().isEmpty());
+        const int atStop = downs;
+        QTest::qWait(1000);
+        const int after = downs - atStop;
+        qInfo("into a slow window: %d F before the stop, %d in the second after it; %d down, %d up", atStop, after, int(downs), int(ups));
+        PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        other.join();
+        QCOMPARE(out->log(), QString());
+        QVERIFY2(atStop >= 5, "it went on as fast as the window takes it");
+        QVERIFY2(after <= 2, "what was sent before the stop doesn't go on arriving");
+        QCOMPARE(int(ups), int(downs));
     }
     void frameCapReadsTheDriver() {  // only reads: nothing in the driver's settings is changed
         if (!FrameCap::unavailable().isEmpty()) QSKIP(qPrintable(FrameCap::unavailable()));

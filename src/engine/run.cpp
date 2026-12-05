@@ -202,7 +202,7 @@ void Run::aim() {
     const Win::Hwnd h = Win::find(spec);
     if (!h) throw RunError{QStringLiteral("there's no window “%1” to send to").arg(spec)};
     m_target = h;
-    m_into = std::make_unique<PostOutput>(h);
+    m_into = std::make_unique<PostOutput>(h, &stopSig);
     m_batch.setReal(*m_into);
     m_batch.setPace(nullptr);  // a game's limit is of the game in front
     m_wantLight = false;       // nothing goes past the keyboard hook anyway

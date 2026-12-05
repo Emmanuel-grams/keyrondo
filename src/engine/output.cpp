@@ -234,7 +234,7 @@ void WinOutput::maskModifier() {
 }
 
 // ----------------------------------------------------------------------------------- a window in the background
-PostOutput::PostOutput(quintptr hwnd) : m_hwnd(hwnd) {
+PostOutput::PostOutput(quintptr hwnd, const Clock::Signal *stop) : m_stop(stop), m_hwnd(hwnd) {
     const HWND h = HWND(hwnd);
     RECT r{};
     GetClientRect(h, &r);
@@ -244,9 +244,25 @@ PostOutput::PostOutput(quintptr hwnd) : m_hwnd(hwnd) {
 }
 
 bool PostOutput::post(quintptr to, unsigned msg, quintptr w, qintptr l) {
-    if (PostMessageW(HWND(to), msg, WPARAM(w), LPARAM(l))) return true;
+    if (PostMessageW(HWND(to), msg, WPARAM(w), LPARAM(l))) {
+        keepUp(to);
+        return true;
+    }
     if (!IsWindow(HWND(m_hwnd))) m_gone = true;
     return false;
+}
+
+// What's posted waits in the program's queue until it gets round to it. Sent faster than it takes them (F over and over
+// into a slow program), thousands would pile up there and go on arriving long after the macro was stopped. So each one
+// waits until the window answers: it does once it's done with what it was doing, and then at most one or two are waiting.
+void PostOutput::keepUp(quintptr to) {
+    DWORD_PTR r;
+    while (!(m_stop && m_stop->isSet())) {
+        const ULONGLONG t = GetTickCount64();
+        if (SendMessageTimeoutW(HWND(to), WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 25, &r)) return;
+        if (!IsWindow(HWND(to))) return;
+        if (GetTickCount64() - t < 10) Sleep(25);  // hung: it says so at once
+    }
 }
 
 quintptr PostOutput::focus() {

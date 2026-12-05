@@ -165,7 +165,9 @@ void UpdateDialog::onChecked(const UpdateInfo &i, const QString &err) {
         emit found({});
         return;
     }
-    status(QStringLiteral("<b>Version %1 is available</b>%2. You have %3.<br><span style='color:DIM'>From %4</span>").arg(i.version.toHtmlEscaped(), i.date.isEmpty() ? QString() : QStringLiteral(", released ") + i.date.toHtmlEscaped(), Updater::current(), i.source.toHtmlEscaped()));
+    status(QStringLiteral("<b>Version %1 is available</b>%2. You have %3.<br><span style='color:DIM'>From %4 · %5</span>")
+               .arg(i.version.toHtmlEscaped(), i.date.isEmpty() ? QString() : QStringLiteral(", released ") + i.date.toHtmlEscaped(), Updater::current(), i.source.toHtmlEscaped(),
+                    i.signedBy.isEmpty() ? QStringLiteral("not signed: a source you chose yourself") : QStringLiteral("signed with Keyrondo's release key")));
     if (!i.notes.trimmed().isEmpty()) {
         m_notes->setPlainText(i.notes.trimmed());
         m_notes->show();

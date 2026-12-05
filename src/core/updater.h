@@ -2,6 +2,8 @@
 //   a GitHub repository   "owner/repo" (its latest release, with Keyrondo-Setup-<version>.exe attached)
 //   a manifest            "https://example.com/latest.json"
 //   a folder              "D:\releases", "\\server\share" (latest.json in it, or the newest installer)
+// What comes from Keyrondo's own releases has to be signed with its release key (core/signing.h); from elsewhere a
+// signature is checked when there is one.
 #pragma once
 #include <QCryptographicHash>
 #include <QFile>
@@ -21,6 +23,7 @@ struct UpdateInfo {
     QString location;  // an address or a path
     QString sha256, notes, date, source;
     qint64 size = 0;
+    QString signedBy;  // the release key's name; "" when it isn't signed
     bool isUrl() const;
     bool newer() const;  // than this program
 };
@@ -42,7 +45,10 @@ public:
     static QVector<int> version(const QString &v);
     static bool newerThan(const QString &a, const QString &b);
     static UpdateInfo fromManifest(const QJsonObject &o, const QString &base, const QString &source, QString *err);
-    static UpdateInfo fromGitHub(const QJsonObject &release, const QString &repo, QUrl *manifest, QString *err);
+    static UpdateInfo fromGitHub(const QJsonObject &release, const QString &repo, QUrl *manifest, QUrl *signature, QString *err);
+    // latest.json as it was published, and what was beside it in latest.json.sig (null: nothing)
+    static UpdateInfo fromSigned(const QByteArray &manifest, const QByteArray *signature, bool mustBeSigned, const QString &base, const QString &source, QString *err);
+    static bool ownReleases(const QString &source);  // Keyrondo's own repository on GitHub
     static UpdateInfo fromFolder(const QString &folder, QString *err);
     static QString installerName(const QString &nameOrPath);  // "" when it isn't one of ours
     static QString current();

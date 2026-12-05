@@ -168,6 +168,9 @@ notification area's menu and a click on the "is available" pop-up do the same. F
   repository; `-UpdateSource` of `release.ps1` builds another one in.
 - **Checked**: only https, and an installer from the internet whose SHA-256 isn't the published one is thrown away. Nothing
   is installed without you clicking, and a download can be cancelled.
+- **Signed**: what comes from this repository has to be signed with Keyrondo's release key (since 3.4.1), so a stolen
+  GitHub login isn't enough to put a program on your PC. A source you set yourself may be unsigned; the update window says
+  which it is.
 - It looks at the start and once a day, quietly, and not while a blocked game runs. *Look for updates by itself* turns that
   off, there or in the settings. A check sends nothing but the request itself.
 - If an antivirus holds the installer back (it isn't code-signed), the window says so and shows you the file.
@@ -244,10 +247,10 @@ C++20, Qt 6 Widgets and Win32; no other libraries. With Qt 6.10 (MinGW), CMake a
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.2.1 -Notes "What changed"
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.4.1 -NotesFile notes.md
 ```
 
-The first makes `dist\Keyrondo`, the second an installer and `latest.json` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
+The first makes `dist\Keyrondo`, the second an installer, `latest.json` and `latest.json.sig` in `releases`, where the updater finds them. The exe isn't code-signed, so SmartScreen or an
 antivirus may ask about it the first time.
 
 Keyrondo is set in EG Tessel, the EG apps' own typeface, under the SIL Open Font License 1.1. The weights it uses are in
@@ -266,8 +269,25 @@ src/ui       EG Player's theme, pages, editors, accessibility
 tests        engine tests (fake output, nothing is really pressed), egassist (Assistance), UI checks, eglive (a real window in front and real hooks;
              presses only F21 to F24), egauto (Excel, Word, a browser and scripts
              on files of its own) and egfilm, which makes the film
-tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json
+tools        padconvert makes assets/pads out of the models in models/original, library writes assets/library.json, egsign: the release key
 ```
+
+### Releasing: the release key
+
+`latest.json` holds the installer's SHA-256, and `latest.json.sig` is `latest.json` signed with the release key (ECDSA P-256
+over SHA-256, by Windows itself). Keyrondo installs nothing from this repository that isn't signed with one of the two keys
+built into it (`src/core/signing.cpp`): **main**, which signs the releases, and **spare**, kept somewhere else for when main is
+lost or stolen. Each is a small file whose private half is sealed with its own passphrase (PBKDF2-SHA256, AES-256-GCM); it never
+goes into this repository.
+
+- `release.ps1` signs last, and asks for the passphrase then, so it runs in a console. It takes
+  `..\Keyrondo release keys\release.key`, or `-Key <file>`. All three files go on the GitHub release.
+- `build\egsign.exe new <file> <name>` makes a key, `public <file>` gives its line for `signing.cpp`, `sign <file> <latest.json>`
+  signs, `check <latest.json>` checks against the keys built in.
+- **Back up** both key files and both passphrases (a password manager, a USB stick); the spare one off this PC. A key without
+  its passphrase signs nothing.
+- **Main lost or stolen**: release with the spare one (`-Key`), and with a new key in main's place in `signing.cpp`. The
+  versions before that still trust the old main key, so a stolen one stays a risk for them until they update.
 
 ## Licence
 

@@ -14,3 +14,5 @@ brand/
 *.woff
 *.woff2
 !assets/fonts/EGTessel-*.ttf
+# a release key never belongs here: it stays with whoever makes the releases (README: Releasing)
+*.key

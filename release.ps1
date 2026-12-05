@@ -1,10 +1,14 @@
-# Makes an installer: releases\Keyrondo-Setup-<version>.exe, and releases\latest.json with its SHA-256.
-# Only local files; nothing is published by this. Both files belong on the GitHub release: the app looks for them there.
+# Makes an installer: releases\Keyrondo-Setup-<version>.exe, releases\latest.json with its SHA-256, and
+# releases\latest.json.sig, latest.json signed with the release key. It asks for the key's passphrase at the end, so it's
+# run in a console. Only local files; nothing is published by this. All three belong on the GitHub release: the app
+# looks for them there, and installs nothing from there that isn't signed (README: Releasing).
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.0 -Notes "What changed"
+# Usage:  powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.0 -NotesFile notes.md
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Notes = "",
+    [string]$NotesFile = "",      # the notes from a file, as on the GitHub release: the app shows these
+    [string]$Key = "",            # the release key; standard: ..\Keyrondo release keys\release.key
     [string]$UpdateSource = "",   # bake another default update source into the app; standard: this repository
     [int]$Keep = 3,               # how many installers to keep in releases\
     [string]$Tools = "D:\EGBuildTools"
@@ -12,6 +16,10 @@ param(
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.0" }
+if ($NotesFile) { $Notes = [IO.File]::ReadAllText((Resolve-Path $NotesFile)).Trim() }
+if (-not $Key) { $Key = Join-Path (Split-Path $root) "Keyrondo release keys\release.key" }
+if (-not (Test-Path $Key)) { throw "There's no release key at $Key (pass -Key <file>)" }
+Remove-Item "$root\releases\latest.json.sig" -ErrorAction SilentlyContinue
 
 $cm = "$root\CMakeLists.txt"
 $text = [IO.File]::ReadAllText($cm)
@@ -44,4 +52,18 @@ Get-ChildItem "$root\releases" -Filter "Keyrondo-Setup-*.exe" |
     Sort-Object { [version]($_.Name -replace '^Keyrondo-Setup-|\.exe$', '') } -Descending |
     Select-Object -Skip ([Math]::Max(1, $Keep)) |
     ForEach-Object { Remove-Item $_.FullName; Write-Host "  removed old installer $($_.Name)" }
+
+# signed last, with the key's passphrase; then checked against the keys built into this very version
+$qt = Get-ChildItem "$Tools\Qt" -Directory -Filter "6.*" | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
+$mingw = Get-ChildItem "$Tools\Qt\Tools" -Directory -Filter "mingw*_64" | Select-Object -Last 1 -ExpandProperty FullName
+$oldPath = $env:Path
+try {
+    $env:Path = "$mingw\bin;$qt\mingw_64\bin;$env:Path"
+    & "$root\build\egsign.exe" sign $Key "$root\releases\latest.json"
+    if ($LASTEXITCODE -ne 0) { throw "latest.json wasn't signed" }
+    & "$root\build\egsign.exe" check "$root\releases\latest.json"
+    if ($LASTEXITCODE -ne 0) { throw "latest.json isn't signed with a key this Keyrondo knows" }
+} finally {
+    $env:Path = $oldPath
+}
 Write-Host ("{0}  ({1:N1} MB)" -f $setup, ($manifest.size / 1MB))

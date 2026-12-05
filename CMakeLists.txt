@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Keyrondo VERSION 3.4.0 LANGUAGES CXX RC)
+project(Keyrondo VERSION 3.4.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,14 +23,14 @@ file(GLOB ASSIST_SOURCES CONFIGURE_DEPENDS src/assist/*.cpp src/assist/*.h)
 add_library(egcore STATIC ${AUTO_SOURCES} ${ASSIST_SOURCES}
   src/core/keys.cpp src/core/expr.cpp src/core/model.cpp src/core/model.h src/core/schema.cpp
   src/core/defs.cpp src/core/defs_input.cpp src/core/defs_flow.cpp src/core/defs_desktop.cpp
-  src/core/defs_conditions.cpp src/core/defs_triggers.cpp src/core/gesture.cpp src/core/gesture.h src/core/device.cpp src/core/device.h src/core/pad.cpp src/core/pad.h src/core/fast.cpp src/core/frames.cpp src/core/frames.h src/core/interchange.cpp src/core/updater.cpp src/core/updater.h
+  src/core/defs_conditions.cpp src/core/defs_triggers.cpp src/core/gesture.cpp src/core/gesture.h src/core/device.cpp src/core/device.h src/core/pad.cpp src/core/pad.h src/core/fast.cpp src/core/frames.cpp src/core/frames.h src/core/interchange.cpp src/core/updater.cpp src/core/updater.h src/core/signing.cpp src/core/signing.h
   src/engine/clock.cpp src/engine/output.cpp src/engine/winutil.cpp src/engine/screen.cpp src/engine/ocr.cpp
   src/engine/run.cpp src/engine/hook.cpp src/engine/midi.cpp src/engine/midi.h src/engine/engine.cpp src/engine/engine.h
   src/engine/speedtest.cpp src/engine/speedtest.h src/engine/gameprobe.cpp src/engine/gametest.cpp src/engine/gametest.h src/engine/framewatch.cpp src/engine/framewatch.h src/engine/presenttrace.cpp src/engine/presenttrace.h src/engine/frametap.h src/engine/takeover.cpp src/engine/takeover.h src/engine/devices.cpp src/engine/devices.h src/engine/padreader.cpp src/engine/padreader.h src/engine/keystats.cpp src/engine/keystats.h src/engine/monitors.cpp src/engine/monitors.h src/engine/recorder.cpp src/engine/recorder.h src/engine/assistant.cpp src/engine/assistant.h src/engine/assistlive.h src/engine/compat.cpp src/engine/compat.h src/engine/voice.cpp src/engine/voice.h src/engine/framecap.cpp src/engine/framecap.h)
 target_include_directories(egcore PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(egcore PUBLIC UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00 _USE_MATH_DEFINES QT_NO_CAST_TO_ASCII)
 target_link_libraries(egcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network
-  user32 gdi32 dwmapi ole32 oleaut32 uuid shell32 advapi32 wtsapi32 powrprof winmm sapi hid cfgmgr32 winspool)
+  user32 gdi32 dwmapi ole32 oleaut32 uuid shell32 advapi32 wtsapi32 powrprof winmm sapi hid cfgmgr32 winspool bcrypt)
 target_compile_options(egcore PUBLIC -Wall -Wextra)
 # looking for pictures on the screen is the only heavy number crunching
 set_source_files_properties(src/engine/screen.cpp PROPERTIES COMPILE_OPTIONS "-O3")
@@ -93,6 +93,12 @@ if(TARGET egui)
 endif()
 
 # Assistance: its filters with made-up input and a clock of their own, and the engine with a fake output
+# the release key: makes one, signs latest.json for release.ps1, checks a signature (README: Releasing)
+add_executable(egsign tools/egsign.cpp src/core/signing.cpp src/core/signing.h)
+target_include_directories(egsign PRIVATE src)
+target_compile_definitions(egsign PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00 QT_NO_CAST_TO_ASCII)
+target_link_libraries(egsign PRIVATE Qt6::Core bcrypt)
+target_compile_options(egsign PRIVATE -Wall -Wextra)
 # draws in a window off the screen and says how fast: for the frame rate limit test
 add_executable(egfps tests/fpsprobe.cpp)
 target_link_libraries(egfps PRIVATE d3d11)
