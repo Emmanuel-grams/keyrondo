@@ -36,6 +36,7 @@ bool isTop(Hwnd h);
 void setOpacity(Hwnd h, int percent);
 void moveTo(Hwnd h, const QRect &r, bool move, bool size);
 QPoint clientOrigin(Hwnd h);
+Hwnd focusIn(Hwnd h);                // the control in it that takes keys, also in the background
 bool postKeys(Hwnd h, quint32 vk, bool down);  // to a window in the background
 bool postText(Hwnd h, const QString &s);
 bool postClick(Hwnd h, QPoint client, const QString &button, int count);
@@ -44,6 +45,7 @@ bool selfElevated();
 
 // ---- processes
 bool running(const QString &exe);
+QVector<qint64> startedAt(const QString &exe);  // when each running copy of it was started, ms since 1970
 int kill(const QString &exe, bool force);
 QStringList processes();
 

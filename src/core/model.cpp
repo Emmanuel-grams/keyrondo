@@ -86,6 +86,7 @@ QJsonObject Playback::toJson() const {
     if (fpsLive) o["fpsFrom"] = "live";
     if (fps != d.fps) o["fps"] = fps;
     if (cap != Cap::Auto || rate) o["cap"] = cap == Cap::Own ? "own" : cap == Cap::None ? "none" : "auto";
+    if (!into.isEmpty()) o["into"] = into;
     return o;
 }
 
@@ -110,6 +111,7 @@ Playback Playback::fromJson(const QJsonObject &o) {
     const QString cap = o.value("cap").toString();
     p.cap = cap == QLatin1String("own") ? Cap::Own : cap == QLatin1String("none") ? Cap::None : Cap::Auto;
     if (cap.isEmpty() && p.rate > 0) p.cap = Cap::Own;  // from 1.1
+    p.into = o.value("into").toString().trimmed();
     return p;
 }
 

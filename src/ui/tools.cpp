@@ -150,6 +150,7 @@ ToolsPage::ToolsPage(FormContext *c, QWidget *parent) : QWidget(parent), m_c(c) 
     add("ontop", QStringLiteral("Keep on top"), QStringLiteral("A window stays above the others."), makeOnTop(c));
     add("size", QStringLiteral("Exact size"), QStringLiteral("A window to an exact size and place: for recording, or so that macros find their positions again."), makeSize(c));
     add("borderless", QStringLiteral("Borderless"), QStringLiteral("A game's window without its frame, as large as its monitor. Not for blocked games."), makeBorderless(c));
+    add("framelimit", QStringLiteral("Frame rate limit"), QStringLiteral("A program's frames a second, capped by the graphics driver for as long as you want: no more heat and noise than needed, steadier frames."), makeFrameLimit(c));
     group(QStringLiteral("Time"));
     add("timer", QStringLiteral("Stopwatch and countdown"), QStringLiteral("With a sound at the end, a hotkey and a small window that stays on top."), makeTimer(c));
     add("awake", QStringLiteral("Keep awake"), QStringLiteral("The PC doesn't go to sleep, by asking Windows; nothing is pressed and the mouse isn't moved."), makeAwake(c));

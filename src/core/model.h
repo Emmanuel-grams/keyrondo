@@ -64,6 +64,9 @@ struct Playback {
     bool fpsOwn = false;         // at `fps` frames a second; else at the rate of the game in front, where that is known
     bool fpsLive = false;        // frames are the pictures the game in front really draws, where they can be read
     double fps = 60;
+    // Where its keys, text and clicks go: a window spec (part of a title, "exe:name.exe"…). To that window in the
+    // background, as window messages, wherever it is and whatever is in front. "": real input, to the window in front
+    QString into;
     QJsonObject toJson() const;
     static Playback fromJson(const QJsonObject &o);
     QString text() const;

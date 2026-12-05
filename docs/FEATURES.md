@@ -56,6 +56,7 @@ The study behind this list is in [RESEARCH.md](RESEARCH.md). “Checked” says 
 | **No stuck keys**: whatever a macro holds is let go however it ends | asked for in Synapse | T |
 | **No drift**: 100 × 7 ms came out within 0.06 ms | asked for in Synapse | T |
 | The trigger's modifiers are let go first | AutoHotkey; asked for in Wootomation | T |
+| **Into a window in the background** (3.4.0): per macro or flow, a window by its title or a program by its exe; keys, text, clicks, double clicks and the wheel as window messages, to the control that takes keys and the one under its own pointer; positions from that window; Paste becomes typing; an error if the window isn't there or closes, never real input instead; a chip beside the name and *Send to* on the Macro tab | asked for; AutoHotkey's ControlSend | T (a window of its own off the screen: text, Backspace, a double click and the wheel arrived, nothing as real input, the window in front unchanged), U (the chip) — **not tried in other programs** |
 | Several macros at once | Macro Express Pro | T |
 
 ## Triggers (20)
@@ -137,6 +138,7 @@ The study behind this list is in [RESEARCH.md](RESEARCH.md). “Checked” says 
 | **Key tester** until it's stopped: time since the last, key, modifiers, down or up, held, repeats, VK, scan code, extended, kept or passed on, device; keeps the keys or lets them through; Esc held 2 s and the emergency stop end it; *Copy all* | AutoHotkey's key history | U (Esc held), L (F21 to F24: kept from the window and the macros, times held, the emergency stop while the keys are kept; let through: the window gets them, the device is named) |
 | Rollover in guided steps, naming blocked and ghost keys; click speed; reaction | keyboard testers, CPS tests, Human Benchmark | U (the verdict) |
 | Keep on top (`Ctrl+Win+T` if wanted), exact size, borderless (never for a blocked game) | PowerToys' Always On Top, Borderless Gaming | U (the size reckoned) |
+| **Frame rate limit** (3.4.0): a program's frames a second, set as *Max Frame Rate* in the NVIDIA driver's profile for it (a profile of its own when it has none), put back by hand, when the program has closed, or when Keyrondo closes; one left behind is put back at the next start; NVIDIA only; nothing put into the game | RivaTuner, NVIDIA's control panel | T (reads the driver), L (a test program of its own: 225 fps free, 30 when started with the limit, 222 again started after it was put back; **a program already running keeps its rate**: the driver reads it at the start; in a profile the program already had, as games the driver knows have: 40 held, a second limit on top put back to the first, the profile kept), U (the look) — **not tried in a real game**; the elevated route some drivers may need isn't there |
 | Stopwatch and countdown, keep awake, free hotkeys | PowerToys' Awake | U (free hotkeys: Windows' own, Keyrondo's stop) |
 | Keys on screen (letters typed on their own left out unless asked), input overlay for OBS | Carnac, NohBoard, Input Overlay | U (what's shown) |
 | What's running, all triggers, kept variables, log | Keyboard Maestro | U (shown) |

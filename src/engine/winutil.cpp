@@ -286,6 +286,8 @@ static HWND focusOf(HWND h) {
     return c.best ? c.best : h;
 }
 
+Hwnd focusIn(Hwnd h) { return Hwnd(focusOf(H(h))); }
+
 bool postKeys(Hwnd h, quint32 vk, bool down) {
     const LPARAM scan = LPARAM(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
     return PostMessageW(focusOf(H(h)), down ? WM_KEYDOWN : WM_KEYUP, vk, down ? scan | 1 : scan | 1 | (LPARAM(1) << 30) | (LPARAM(1) << 31));
@@ -361,6 +363,20 @@ bool running(const QString &exe) {
     bool r = false;
     eachProcess([&](DWORD, const QString &n) { return !(r = sameExe(n, exe)); });
     return r;
+}
+
+QVector<qint64> startedAt(const QString &exe) {
+    QVector<qint64> v;
+    eachProcess([&](DWORD pid, const QString &name) {
+        if (!sameExe(name, exe)) return true;
+        if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            FILETIME made, ended, k, u;
+            if (GetProcessTimes(p, &made, &ended, &k, &u)) v << qint64((quint64(made.dwHighDateTime) << 32 | made.dwLowDateTime) / 10000) - 11644473600000LL;
+            CloseHandle(p);
+        }
+        return true;
+    });
+    return v;
 }
 
 QStringList processes() {

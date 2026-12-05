@@ -140,6 +140,8 @@ public:
     void type(const QString &s, double perCharMs);
     void paste(const QString &s);
     QPoint where(const QJsonObject &p, const char *key, const char *relKey);  // a Point param, resolved to the screen
+    quintptr front() const;                      // "the window in front" to it: the one it sends to in the background, if it does
+    quintptr into() const { return m_target; }   // that window; 0: real input
     void moveTo(QPoint target, double ms, const QString &style);
     void runProgram(const std::shared_ptr<const Program> &p, int from, int to, const QVariantList &args, QVariant *result);
     void releaseAll();
@@ -206,6 +208,9 @@ private:
     QSet<QString> m_secret;
     QStringList m_secrets;
     Batch m_batch;
+    std::unique_ptr<PostOutput> m_into;          // Playback::into: what it sends goes to that window instead
+    quintptr m_target = 0;
+    void aim();
     struct GamePace : Pace {
         Run &r;
         GameLimit g;

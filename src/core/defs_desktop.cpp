@@ -33,7 +33,7 @@ static bool lit(J p, const char *k, const char *v) { return p.value(QLatin1Strin
 
 static Win::Hwnd windowParam(Run &run, J p) {
     const QString spec = run.text(p, "win");
-    const Win::Hwnd h = Win::find(spec);
+    const Win::Hwnd h = spec.trimmed().isEmpty() ? run.front() : Win::find(spec);
     if (!h) throw RunError{QStringLiteral("there's no window “%1”").arg(spec)};
     return h;
 }
@@ -222,7 +222,8 @@ void D::desktop(Registry &r) {
             QString err = QStringLiteral("the window isn't open");
             const bool press = !lit(a.p, "how", "click");
             const bool ok = run.waitUntil(run.num(a.p, "timeout", 5) * 1000, 200, [&] {
-                const Win::Hwnd h = Win::find(run.text(a.p, "win"));
+                const QString spec = run.text(a.p, "win");
+                const Win::Hwnd h = spec.trimmed().isEmpty() ? run.front() : Win::find(spec);
                 return h && Win::uiClick(h, run.text(a.p, "name"), run.raw(a.p, "type"), run.text(a.p, "id"), press, &at, &err);
             });
             if (!ok) throw RunError{QStringLiteral("“%1”: %2").arg(run.text(a.p, "name"), err)};

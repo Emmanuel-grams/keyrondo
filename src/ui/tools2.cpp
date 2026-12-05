@@ -31,6 +31,7 @@
 #include "core/defs.h"
 #include "engine/assistant.h"
 #include "engine/engine.h"
+#include "engine/framecap.h"
 #include "engine/winutil.h"
 #include "ui/bindpage.h"
 #include "ui/overlay.h"
@@ -939,6 +940,178 @@ private:
     QHash<Win::Hwnd, Saved> m_saved;
 };
 
+// A program's frame rate, capped in the graphics driver for as long as it's wanted (engine/framecap.h). The driver
+// reads it when the program starts. Put back by hand, when the program has closed, or when Keyrondo closes; one that
+// Keyrondo couldn't put back is put back when it starts again.
+class FrameLimit : public Tool {
+public:
+    explicit FrameLimit(FormContext *c) : Tool(c) {
+        auto *l = new QVBoxLayout(this);
+        l->setContentsMargins(0, 6, 0, 0);
+        l->setSpacing(8);
+        m_def.params = {P::of(PT::Exe, "exe", "Program").hint("Its exe, as the list or the pick on the screen gives it"),
+                        P::num("fps", "At most", 60).sfx("frames a second").range(1, FrameCap::FPS_MAX).hint("For G-SYNC and FreeSync, a few below the monitor's rate: 141 at 144 Hz"),
+                        P::check("untilClose", "Put it back once the program has closed", true)};
+        m_form = new Form(c);
+        m_form->setMaximumWidth(560);
+        QJsonObject v;
+        for (const Param &p : std::as_const(m_def.params)) v[p.id] = p.def;
+        const QJsonObject have = QJsonObject::fromVariantMap(c->lib->setting(QStringLiteral("frameLimit")).toMap());
+        for (auto it = have.begin(); it != have.end(); ++it) v[it.key()] = it.value();
+        m_form->setDef(&m_def, v);
+        l->addWidget(m_form);
+        m_go = button(QStringLiteral("Limit it"), true);
+        m_back = button(QStringLiteral("Put it back"));
+        l->addWidget(row({m_go, m_back}));
+        m_state = note({});
+        m_state->setObjectName(QStringLiteral("frameState"));
+        m_state->hide();
+        l->addWidget(m_state);
+        l->addWidget(note(QStringLiteral("Set in the NVIDIA driver, like Max Frame Rate in its control panel: nothing is put into the game, so anti-cheat has nothing to see. "
+                                         "The driver reads it when the program starts: start the game after this, or restart it. The same goes for putting it back.")));
+        l->addStretch(1);
+        m_look.setSingleShot(true);
+        m_look.setInterval(400);
+        m_watch.setInterval(2000);  // only while a limit is on: whether its program has closed
+        connect(m_form, &Form::changed, this, [this](const QJsonObject &o) {
+            m_c->lib->setSetting(QStringLiteral("frameLimit"), o.toVariantMap());
+            m_look.start();
+        });
+        connect(&m_look, &QTimer::timeout, this, [this] { show_(); });
+        connect(&m_watch, &QTimer::timeout, this, [this] { watch(); });
+        connect(m_go, &QPushButton::clicked, this, [this] { limit(); });
+        connect(m_back, &QPushButton::clicked, this, [this] { back(exe(), true); });
+        // what an earlier Keyrondo left behind
+        const QVariantList left = c->lib->setting(QStringLiteral("frameLimitsOn")).toList();
+        if (!left.isEmpty() && !Win::silent())
+            QTimer::singleShot(0, this, [this, left] {
+                QStringList put;
+                for (const QVariant &x : left) {
+                    const FrameCap::Undo u = FrameCap::Undo::fromJson(QJsonObject::fromVariantMap(x.toMap()));
+                    QString err;
+                    bool did = false;
+                    if (u.valid() && FrameCap::undo(u, &err, &did) && did) put << u.exe;
+                }
+                m_c->lib->setSetting(QStringLiteral("frameLimitsOn"), QVariantList());
+                if (!put.isEmpty()) emit said(QStringLiteral("Put back the frame rate limit of %1, which was still on").arg(put.join(QStringLiteral(", "))));
+            });
+    }
+    ~FrameLimit() override {  // Keyrondo closes: nothing stays limited. What's kept says so again at the next start, in case
+        if (Win::silent()) return;
+        for (const On &o : std::as_const(m_on)) FrameCap::undo(o.undo, nullptr);
+    }
+    void shown(bool on) override {
+        if (on) show_();
+    }
+
+private:
+    struct On {
+        FrameCap::Undo undo;
+        bool untilClose = true, seen = false;  // seen: it was started with the limit
+        qint64 since = 0;                      // when the limit was set, ms since 1970
+    };
+    QString exe() const {
+        QString e = m_form->values().value("exe").toString().trimmed().remove(QLatin1Char('"'));
+        if (e.startsWith(QLatin1String("exe:"))) e = e.mid(4);
+        if (!e.isEmpty() && !e.contains(QLatin1Char('.'))) e += QStringLiteral(".exe");
+        return e;
+    }
+    void keep() {
+        QVariantList l;
+        for (const On &o : std::as_const(m_on)) l << o.undo.toJson().toVariantMap();
+        m_c->lib->setSetting(QStringLiteral("frameLimitsOn"), l);
+        if (m_on.isEmpty()) m_watch.stop();
+        else if (!m_watch.isActive()) m_watch.start();
+    }
+    void limit() {
+        const QString e = exe();
+        if (e.isEmpty()) return emit said(QStringLiteral("Choose a program first"));
+        if (Win::silent()) return emit said(QStringLiteral("Tests leave the driver as it is"));
+        const QJsonObject o = m_form->values();
+        const int fps = qBound(1, o.value("fps").toInt(60), FrameCap::FPS_MAX);
+        if (m_on.contains(e.toLower())) back(e, false);  // a new number: from what was there before
+        FrameCap::Undo u;
+        QString err;
+        if (!FrameCap::set(e, fps, &u, &err)) {
+            show_();
+            return emit said(QStringLiteral("Not limited: %1").arg(err));
+        }
+        m_on.insert(e.toLower(), On{u, o.value("untilClose").toBool(true), false, QDateTime::currentMSecsSinceEpoch()});
+        keep();
+        show_();
+        emit said(Win::running(e) ? QStringLiteral("%1: at most %2 a second once it's started again").arg(e).arg(fps) : QStringLiteral("%1: at most %2 a second from its start").arg(e).arg(fps));
+    }
+    void back(const QString &e, bool say) {
+        if (e.isEmpty()) return;
+        QString err;
+        FrameCap::Undo u;
+        if (m_on.contains(e.toLower())) u = m_on.value(e.toLower()).undo;
+        else {  // one that isn't from here: only Keyrondo's own profile for it goes
+            u.exe = e;
+            u.made = true;
+            u.profile = QStringLiteral("Keyrondo frame limit: ") + e;
+        }
+        if (Win::silent()) {
+            m_on.remove(e.toLower());
+            return;
+        }
+        bool did = false;
+        const bool ok = FrameCap::undo(u, &err, &did);
+        if (ok) m_on.remove(e.toLower());
+        keep();
+        if (!say) return;
+        show_();
+        emit said(!ok ? QStringLiteral("Not put back: %1").arg(err)
+                  : did ? QStringLiteral("%1: as before, once it's started again").arg(e)
+                        : QStringLiteral("Keyrondo didn't set a limit for %1: one in the NVIDIA control panel is changed there").arg(e));
+    }
+    void watch() {  // a copy that was already running when the limit was set doesn't have it: only one started afterwards counts
+        for (const QString &k : m_on.keys()) {
+            On &o = m_on[k];
+            if (!o.untilClose) continue;
+            bool runs = false;
+            for (const qint64 t : Win::startedAt(o.undo.exe)) runs |= t >= o.since - 1000;
+            if (runs) o.seen = true;
+            else if (o.seen) {
+                const QString e = o.undo.exe;
+                back(e, false);
+                if (!m_on.contains(k)) emit said(QStringLiteral("%1 has closed: its frame rate is as before").arg(e));
+            }
+        }
+    }
+    void show_() {  // what the driver has for the program now
+        if (!isVisible()) return;
+        const QString why = Win::silent() ? QString() : FrameCap::unavailable();
+        m_go->setEnabled(why.isEmpty());
+        m_state->setVisible(!why.isEmpty());
+        if (!why.isEmpty()) return m_state->setText(why);
+        const QString e = exe();
+        QStringList t;
+        for (const On &o : std::as_const(m_on))
+            t << QStringLiteral("%1 at %2").arg(o.undo.exe).arg(o.undo.fps);
+        QString now;
+        if (!e.isEmpty() && !Win::silent()) {
+            QString profile, err;
+            const int fps = FrameCap::current(e, &profile, &err);
+            now = fps < 0 ? QStringLiteral("What the driver has for %1 can't be read: %2").arg(e, err)
+                  : fps == 0 ? QStringLiteral("The driver doesn't limit %1 now.").arg(e)
+                             : QStringLiteral("The driver limits %1 to %2 a second%3.").arg(e).arg(fps).arg(profile.isEmpty() || profile.startsWith(QLatin1String("Keyrondo")) ? QString() : QStringLiteral(" (its profile “%1”)").arg(profile));
+        }
+        m_back->setEnabled(!e.isEmpty() && (m_on.contains(e.toLower()) || now.contains(QLatin1String(" limits "))));
+        QStringList lines;
+        if (!now.isEmpty()) lines << now;
+        if (!t.isEmpty()) lines << QStringLiteral("Limited by Keyrondo until put back: ") + t.join(QStringLiteral(", "));
+        m_state->setText(lines.join(QLatin1Char('\n')));
+        m_state->setVisible(!lines.isEmpty());
+    }
+    Def m_def;
+    Form *m_form;
+    QPushButton *m_go, *m_back;
+    QLabel *m_state;
+    QTimer m_look, m_watch;
+    QHash<QString, On> m_on;  // by exe, in lower case
+};
+
 // ================================================================================================ time
 // A small window that stays on top and shows the time; it can be dragged.
 class TimeWindow : public QWidget {
@@ -1613,6 +1786,7 @@ Tool *makeReaction(FormContext *c) { return new Reaction(c); }
 Tool *makeOnTop(FormContext *c) { return new OnTop(c); }
 Tool *makeSize(FormContext *c) { return new Size(c); }
 Tool *makeBorderless(FormContext *c) { return new Borderless(c); }
+Tool *makeFrameLimit(FormContext *c) { return new FrameLimit(c); }
 Tool *makeTimer(FormContext *c) { return new Timer(c); }
 Tool *makeAwake(FormContext *c) { return new Awake(c); }
 Tool *makeFreeKeys(FormContext *c) { return new FreeKeys(c); }

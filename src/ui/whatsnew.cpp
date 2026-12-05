@@ -25,6 +25,11 @@ struct Release {
 // The newest first. Only what someone would notice or want to try; fixes go to the release notes on GitHub.
 const std::vector<Release> &releases() {
     static const std::vector<Release> all = {
+        {"3.4.0",
+         {{"window", "Play into a window in the background", "A macro can send its keys, text and clicks to one window or program, which doesn't have to be in front: click To the window in front beside its name, or set Send to on its Macro tab. "
+                                                             "Your keyboard and mouse stay yours meanwhile. Most ordinary programs take it; most games don't."},
+          {"speed", "Frame rate limit", "A new tool under Tools › Windows caps a program's frames a second in the NVIDIA driver, like its control panel does, and puts it back when you're done or the program closes. "
+                                        "Nothing is put into the game. It takes hold when the program starts."}}},
         {"3.3.4",
          {{"play", "Play any macro from the list", "Every macro in the list has a ▶ when you point at it. It plays the macro in the window you were in before, with no key set for it, and turns into ■ while it runs."}}},
         {"3.3.3",

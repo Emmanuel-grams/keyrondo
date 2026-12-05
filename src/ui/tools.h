@@ -89,6 +89,7 @@ Tool *makeReaction(FormContext *c);
 Tool *makeOnTop(FormContext *c);
 Tool *makeSize(FormContext *c);
 Tool *makeBorderless(FormContext *c);
+Tool *makeFrameLimit(FormContext *c);
 Tool *makeTimer(FormContext *c);
 Tool *makeAwake(FormContext *c);
 Tool *makeFreeKeys(FormContext *c);

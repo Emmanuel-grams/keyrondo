@@ -166,7 +166,7 @@ void D::input(Registry &r) {
         [](Run &run, const Action &a) {
             const bool raw = lit(a.p, "rel", "raw");
             QPoint base;
-            if (lit(a.p, "rel", "window")) base = Win::info(Win::active()).rect.topLeft();
+            if (lit(a.p, "rel", "window")) base = Win::info(run.front()).rect.topLeft();
             if (lit(a.p, "rel", "cursor")) base = run.out().cursor();
             const QString path = run.raw(a.p, "path");
             for (const auto &s : QStringView(path).split(QLatin1Char(';'), Qt::SkipEmptyParts)) {

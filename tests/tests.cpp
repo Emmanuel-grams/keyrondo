@@ -39,6 +39,7 @@
 #include "engine/recorder.h"
 #include "engine/screen.h"
 #include "engine/takeover.h"
+#include "engine/framecap.h"
 #include "engine/winutil.h"
 #undef TEXT  // Windows has one of its own
 #include "ui/custom.h"
@@ -4361,6 +4362,188 @@ private slots:
         BYTE a = 0;
         QVERIFY(GetLayeredWindowAttributes(w, nullptr, &a, nullptr) && a == 127);
         DestroyWindow(w);
+    }
+    void playsIntoBackgroundWindow() {  // Playback::into, on a window of our own far off the screen that never comes to the front
+        static QStringList got;  // what the pad heard
+        got.clear();
+        WNDCLASSW pc{};
+        pc.style = CS_DBLCLKS;
+        pc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+            const QString at = QStringLiteral("%1,%2").arg(short(LOWORD(l))).arg(short(HIWORD(l)));
+            switch (m) {
+            case WM_LBUTTONDOWN: got << QStringLiteral("+L") + at; break;
+            case WM_LBUTTONDBLCLK: got << QStringLiteral("2L") + at; break;
+            case WM_LBUTTONUP: got << QStringLiteral("-L"); break;
+            case WM_RBUTTONDOWN: got << QStringLiteral("+R"); break;
+            case WM_MOUSEWHEEL: got << QStringLiteral("w%1").arg(short(HIWORD(w))); break;
+            default: break;
+            }
+            return DefWindowProcW(h, m, w, l);
+        };
+        pc.hInstance = GetModuleHandleW(nullptr);
+        pc.lpszClassName = L"EGTestPad";
+        RegisterClassW(&pc);
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = pc.hInstance;
+        wc.lpszClassName = L"EGTestTarget";
+        RegisterClassW(&wc);
+        // not a tool window, so that it can be found as a window to send to; with WS_EX_NOACTIVATE it isn't on the task bar
+        const HWND w = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"EG background 7c1", WS_OVERLAPPEDWINDOW, -20000, -20000, 400, 300, nullptr, nullptr, wc.hInstance, nullptr);
+        const HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 10, 200, 24, w, HMENU(8), wc.hInstance, nullptr);
+        const HWND pad = CreateWindowExW(0, pc.lpszClassName, L"", WS_CHILD | WS_VISIBLE, 10, 100, 200, 100, w, HMENU(9), wc.hInstance, nullptr);
+        QVERIFY(w && edit && pad);
+        ShowWindow(w, SW_SHOWNOACTIVATE);
+        QTest::qWait(50);
+        const HWND before = GetForegroundWindow();
+        POINT c{110, 150};  // the middle of the pad, measured from the window's corner as macros do
+        ClientToScreen(w, &c);
+        const QRect r = Win::info(Win::Hwnd(w)).rect;
+        Macro &m = add({A("text.type", {{"text", " there"}}), tap("Backspace"),
+                        A("mouse.click", {{"button", "LButton"}, {"at", "point"}, {"x", int(c.x - r.x())}, {"y", int(c.y - r.y())}, {"rel", "window"}, {"times", 2}, {"gap", 1}, {"hold", 1}}),
+                        A("mouse.scroll", {{"dir", "down"}, {"n", 1}})});
+        m.play.into = QStringLiteral("EG background 7c1");
+        QCOMPARE(Playback::fromJson(m.play.toJson()).into, m.play.into);
+        const QString id = m.id;
+        eng->rebuild();
+        out->clear();
+        QSignalSpy spy(eng, &Engine::runEnded);
+        eng->startMacro(id, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!spy.isEmpty(), 5000);
+        QVERIFY2(spy[0][2].toString().isEmpty(), qPrintable(spy[0][2].toString()));
+        wchar_t buf[64];
+        QTRY_COMPARE((GetWindowTextW(edit, buf, 64), QString::fromWCharArray(buf)), QStringLiteral(" ther"));
+        QTRY_COMPARE(got.join(QLatin1Char(' ')), QStringLiteral("+L100,50 -L 2L100,50 -L w-120"));
+        QCOMPARE(out->log(), QString());  // nothing as real input
+        QCOMPARE(GetForegroundWindow(), before);
+        // a window that isn't there: an error, and still nothing as real input
+        Macro &n = add({tap("A")});
+        n.play.into = QStringLiteral("EG no such window 7c2");
+        const QString id2 = n.id;
+        eng->rebuild();
+        spy.clear();
+        eng->startMacro(id2, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!spy.isEmpty(), 5000);
+        QVERIFY(spy[0][2].toString().contains(QLatin1String("EG no such window 7c2")));
+        QCOMPARE(out->log(), QString());
+        DestroyWindow(w);
+    }
+    void frameCapReadsTheDriver() {  // only reads: nothing in the driver's settings is changed
+        if (!FrameCap::unavailable().isEmpty()) QSKIP(qPrintable(FrameCap::unavailable()));
+        QString err, profile;
+        const int e = FrameCap::current(QStringLiteral("explorer.exe"), &profile, &err);
+        qInfo("explorer.exe: %d in “%s” %s", e, qPrintable(profile), qPrintable(err));
+        QVERIFY2(e >= 0, qPrintable(err));
+        QCOMPARE(FrameCap::current(QStringLiteral("egtests-no-such-program-7c3.exe"), nullptr, &err), 0);
+    }
+    void processStartTimes() {  // what the frame rate limit watches: when each copy of a program was started
+        QVERIFY(Win::startedAt(QStringLiteral("egfps.exe")).isEmpty());
+        const qint64 before = QDateTime::currentMSecsSinceEpoch();
+        QProcess p;
+        p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+        p.start(QCoreApplication::applicationDirPath() + QStringLiteral("/egfps.exe"), {QStringLiteral("1")});
+        QVERIFY(p.waitForStarted(5000));
+        const QVector<qint64> t = Win::startedAt(QStringLiteral("egfps"));
+        QCOMPARE(t.size(), 1);
+        QVERIFY2(t[0] >= before - 1000 && t[0] <= QDateTime::currentMSecsSinceEpoch() + 1000, qPrintable(QString::number(t[0] - before)));
+        QVERIFY(p.waitForFinished(5000));
+        QVERIFY(Win::startedAt(QStringLiteral("egfps.exe")).isEmpty());
+    }
+    void frameCapLimitsAProgram() {  // changes the driver's settings, for egfps.exe only, and takes it out again: EG_NVWRITE=1
+        if (!qEnvironmentVariableIsSet("EG_NVWRITE")) QSKIP("only with EG_NVWRITE=1: it writes to the graphics driver's settings");
+        if (!FrameCap::unavailable().isEmpty()) QSKIP(qPrintable(FrameCap::unavailable()));
+        const QString exe = QStringLiteral("egfps.exe");
+        QString err;
+        QCOMPARE(FrameCap::current(exe, nullptr, &err), 0);
+        struct Probe {
+            QProcess p;
+            QVector<int> seen;
+            explicit Probe(double secs) {
+                p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+                QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, [this] {
+                    while (p.canReadLine()) {
+                        const QByteArray l = p.readLine().trimmed();
+                        if (l.startsWith("fps ")) seen << l.mid(4).toInt();
+                    }
+                });
+                p.start(QCoreApplication::applicationDirPath() + QStringLiteral("/egfps.exe"), {QString::number(secs)});
+                p.waitForStarted(5000);
+            }
+            ~Probe() { p.waitForFinished(10000); }
+        };
+        auto rate = [](Probe &x, int ms) {  // what it draws over the next moment
+            x.seen.clear();
+            QTest::qWait(ms);
+            return x.seen.isEmpty() ? -1 : x.seen.last();
+        };
+        Probe first(9);
+        const int free = rate(first, 1500);
+        FrameCap::Undo u;
+        const bool ok = FrameCap::set(exe, 30, &u, &err);
+        const int live = ok ? rate(first, 2000) : -1;
+        Probe second(5);
+        const int fresh = ok ? rate(second, 2000) : -1;
+        QString err2;
+        const bool back = !ok || FrameCap::undo(u, &err2);
+        const int freed = rate(second, 2000);
+        Probe third(3);
+        const int later = rate(third, 1500);
+        qInfo("free %d; capped: running %d, started after %d; put back: running %d, started after %d (profile “%s”, made %d)", free, live, fresh, freed, later, qPrintable(u.profile), u.made);
+        QVERIFY2(ok, qPrintable(err));
+        QVERIFY2(back, qPrintable(err2));
+        QCOMPARE(FrameCap::current(exe), 0);
+        QVERIFY(u.made);
+        QVERIFY2(free > 100, "it draws fast enough without a limit");
+        QVERIFY2(fresh > 0 && fresh <= 35, "a program started with the limit keeps to it");
+        QVERIFY2(later > 100, "and one started afterwards doesn't");
+    }
+    void frameCapUsesAProgramsOwnProfile() {  // as with a game the driver already knows (Warframe has one): egfps.exe only, EG_NVWRITE=1
+        if (!qEnvironmentVariableIsSet("EG_NVWRITE")) QSKIP("only with EG_NVWRITE=1: it writes to the graphics driver's settings");
+        if (!FrameCap::unavailable().isEmpty()) QSKIP(qPrintable(FrameCap::unavailable()));
+        const QString exe = QStringLiteral("egfps.exe");
+        QString err, in;
+        QCOMPARE(FrameCap::current(exe, nullptr, &err), 0);
+        FrameCap::Undo own;  // a profile egfps.exe is in, as NVIDIA's own are, without a limit
+        QVERIFY2(FrameCap::set(exe, 30, &own, &err), qPrintable(err));
+        struct Gone {  // whatever happens below, the profile goes again
+            FrameCap::Undo &u;
+            ~Gone() { FrameCap::undo(u, nullptr); }
+        } gone{own};
+        QVERIFY(own.made);
+        FrameCap::Undo bare = own;
+        bare.made = false;
+        QVERIFY2(FrameCap::undo(bare, &err), qPrintable(err));
+        QCOMPARE(FrameCap::current(exe, &in, &err), 0);
+        QCOMPARE(in, own.profile);
+
+        FrameCap::Undo first;  // limited in that profile
+        QVERIFY2(FrameCap::set(exe, 40, &first, &err), qPrintable(err));
+        QVERIFY(!first.made && !first.had);
+        QCOMPARE(first.profile, own.profile);
+        QCOMPARE(FrameCap::current(exe), 40);
+        QProcess p;
+        p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+        p.start(QCoreApplication::applicationDirPath() + QStringLiteral("/egfps.exe"), {QStringLiteral("2.5")});
+        QVERIFY(p.waitForFinished(10000));
+        int fps = -1;
+        for (const QByteArray &l : p.readAllStandardOutput().split('\n'))
+            if (l.trimmed().startsWith("fps ")) fps = l.trimmed().mid(4).toInt();
+        qInfo("in the program's own profile, capped at 40: %d", fps);
+        QVERIFY2(fps > 0 && fps <= 45, "the limit holds there too");
+
+        FrameCap::Undo again;  // a second limit on top remembers the first
+        QVERIFY2(FrameCap::set(exe, 50, &again, &err), qPrintable(err));
+        QVERIFY(!again.made && again.had && again.was == 40);
+        bool did = false;
+        QVERIFY2(FrameCap::undo(again, &err, &did), qPrintable(err));
+        QVERIFY(did);
+        QCOMPARE(FrameCap::current(exe), 40);
+        QVERIFY2(FrameCap::undo(first, &err, &did), qPrintable(err));
+        QVERIFY(did);
+        QCOMPARE(FrameCap::current(exe, &in), 0);
+        QCOMPARE(in, own.profile);  // the profile itself stays, as NVIDIA's own would
+        QVERIFY2(FrameCap::undo(first, &err, &did), qPrintable(err));
+        QVERIFY(!did);  // nothing more to put back
     }
     void clipboardComesBack() {  // in a window station of its own: the real clipboard isn't touched
         QProcess p;

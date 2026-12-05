@@ -306,6 +306,15 @@ int main(int argc, char **argv) {
     open("Press, hold, release");
     mp->inspector()->addTrigger(QStringLiteral("app"));
     shot("3-macro-tab");
+    {  // each trigger card shows its name and what it is in full, both lines
+        int cards = 0;
+        for (QPushButton *b : mp->inspector()->findChildren<QPushButton *>())
+            if (b->isVisible() && b->text().contains(QLatin1Char('\n'))) {
+                ++cards;
+                CHECK(b->height() >= b->sizeHint().height());
+            }
+        CHECK(cards >= 2);
+    }
     w.setPage(1);
     for (auto *k : w.findChildren<KeyboardView *>()) emit k->picked(Keys::fromName(QStringLiteral("CapsLock")));
     shot("4-bindings");
@@ -1488,7 +1497,7 @@ int main(int argc, char **argv) {
     {
         auto *tabs = w.findChild<QTabBar *>(QStringLiteral("pageTabs"));
         ToolsPage *tp = w.findChild<ToolsPage *>();
-        CHECK(tp && tp->keys().size() == 19);
+        CHECK(tp && tp->keys().size() == 20);
         if (tp && tabs) {
             Win::Info wi;
             wi.title = QStringLiteral("Untitled - Notepad");
@@ -1585,6 +1594,8 @@ int main(int argc, char **argv) {
             CHECK(qAbs(toolWatchChanged(a, b, 10) - 0.25) < 1e-9 && toolWatchChanged(a, a, 10) == 0.0);
             tp->select(QStringLiteral("timer"));
             shot("6e-tools-timer");
+            tp->select(QStringLiteral("framelimit"));  // the tests leave the driver as it is (EG_SILENT)
+            shot("6f-tools-framelimit");
             tp->select(QStringLiteral("clicker"));
             w.setPage(0);
         }
@@ -2167,6 +2178,26 @@ int main(int argc, char **argv) {
             lib.setSetting(QStringLiteral("testBack"), back);
             lib.setSetting(QStringLiteral("testDelay"), wait);
         } else CHECK(false);
+        // where a macro sends: the chip in its header, in the accent while it's a window or program in the background
+        {
+            open("Key combo");
+            QPushButton *into = nullptr;
+            for (auto *b : mp->findChildren<QPushButton *>(QStringLiteral("chip")))
+                if (b->text().startsWith(QLatin1String("To "))) into = b;
+            CHECK(into && into->text() == QLatin1String("To the window in front") && into->isVisible());
+            Macro *m = d->macro();
+            if (into && m) {
+                m->play.into = QStringLiteral("exe:notepad.exe");
+                lib.touch();
+                QTest::qWait(300);
+                CHECK(into->text() == QLatin1String("To notepad.exe"));
+                shot("79-send-to");
+                m->play.into.clear();
+                lib.touch();
+                QTest::qWait(300);
+                CHECK(into->text() == QLatin1String("To the window in front"));
+            }
+        }
         // choosing a ready-made macro: its details change in place, nothing else shows
         w.setPage(QStringLiteral("ready"));
         CHECK(settled());

@@ -38,6 +38,7 @@
 #include "ui/autopages.h"
 #include "ui/custom.h"
 #include "ui/motion.h"
+#include "ui/overlay.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -527,24 +528,28 @@ void MacroPage::buildCenter(QWidget *w) {
     auto *l = new QVBoxLayout(w);
     l->setContentsMargins(12, 8, 12, 12);  // the step list is a well: room on every side
     l->setSpacing(6);
-    auto *head = new QHBoxLayout;
+    auto *head = m_head = new QHBoxLayout;
     head->setSpacing(4);
     m_enabled = Theme::iconButton(QStringLiteral("check"), QStringLiteral("On: its triggers work"), 15, true);
     m_star = Theme::iconButton(QStringLiteral("star"), QStringLiteral("Favourite"), 15);
     m_name = new QLineEdit;
     m_name->setObjectName(QStringLiteral("macroName"));
     m_name->setPlaceholderText(QStringLiteral("Name"));
+    m_name->setMinimumWidth(80);  // gives way before the chips do: its own minimum is the font's widest sign
     m_triggerChip = new QPushButton;
     m_triggerChip->setObjectName(QStringLiteral("chip"));
     m_triggerChip->setToolTip(QStringLiteral("What starts it"));
     m_playChip = new QPushButton;
     m_playChip->setObjectName(QStringLiteral("chip"));
     m_playChip->setToolTip(flows() ? QStringLiteral("What the check found. Click for the details") : QStringLiteral("How it plays"));
+    m_intoChip = new QPushButton;
+    m_intoChip->setObjectName(QStringLiteral("chip"));
     m_info = Theme::dim({});
     head->addWidget(m_enabled);
     head->addWidget(m_name, 1);
     head->addWidget(m_triggerChip);
     head->addWidget(m_playChip);
+    head->addWidget(m_intoChip);
     head->addWidget(m_info);
     head->addWidget(m_star);
     l->addLayout(head);
@@ -606,11 +611,71 @@ void MacroPage::buildCenter(QWidget *w) {
     });
     connect(m_triggerChip, &QPushButton::clicked, this, [this] { m_inspector->showMacro(); });
     connect(m_playChip, &QPushButton::clicked, this, [this] { m_inspector->showMacro(); });
+    connect(m_intoChip, &QPushButton::clicked, this, &MacroPage::intoMenu);
+}
+
+// Where it sends: the window in front, as real input, or a window or program in the background.
+static QString intoText(const QString &spec) {
+    if (spec.isEmpty()) return QStringLiteral("To the window in front");
+    QString s = spec.startsWith(QLatin1String("exe:")) ? spec.mid(4).remove(QLatin1Char('"')) : spec;
+    if (s.size() > 24) s = s.left(23).trimmed() + QChar(0x2026);
+    return QStringLiteral("To ") + s;
+}
+
+void MacroPage::intoMenu() {
+    Macro *m = m_doc->macro();
+    if (!m) return;
+    const QString id = m->id, now = m->play.into;
+    auto set = [this, id](const QString &spec) {
+        Macro *x = m_doc->macro();
+        if (!x || x->id != id || x->play.into == spec) return;
+        x->play.into = spec;
+        lib()->touch();
+        m_inspector->reloadMacro();
+        updateHeader();
+    };
+    QMenu menu(this);
+    QAction *front = menu.addAction(QStringLiteral("The window in front"), this, [set] { set({}); });
+    front->setCheckable(true);
+    front->setChecked(now.isEmpty());
+    front->setToolTip(QStringLiteral("Real input, as if you typed it"));
+    if (!now.isEmpty()) {
+        QAction *cur = menu.addAction(intoText(now) + QStringLiteral(", in the background"));
+        cur->setCheckable(true);
+        cur->setChecked(true);
+    }
+    menu.addSeparator();
+    QMenu *wins = menu.addMenu(QStringLiteral("A window in the background"));
+    QMenu *apps = menu.addMenu(QStringLiteral("A program in the background"));
+    QStringList seen;
+    const quint32 self = quint32(QCoreApplication::applicationPid());
+    for (const Win::Info &w : Win::list()) {
+        if (w.pid == self) continue;
+        QString t = w.title;
+        if (t.size() > 60) t = t.left(59).trimmed() + QChar(0x2026);
+        QAction *a = wins->addAction(t + QStringLiteral("   ") + w.exe, this, [set, w] { set(w.title); });
+        a->setCheckable(true);
+        a->setChecked(now == w.title);
+        if (w.exe.isEmpty() || seen.contains(w.exe, Qt::CaseInsensitive)) continue;
+        seen << w.exe;
+        const QString spec = Win::specFor({0, {}, w.exe, {}, {}, 0});
+        QAction *b = apps->addAction(w.exe, this, [set, spec] { set(spec); });
+        b->setCheckable(true);
+        b->setChecked(now.compare(spec, Qt::CaseInsensitive) == 0);
+    }
+    wins->setEnabled(!wins->isEmpty());
+    apps->setEnabled(!apps->isEmpty());
+    menu.addAction(Theme::icon(QStringLiteral("target"), 14), QStringLiteral("Pick it on the screen…"), this, [this, set] {
+        const auto r = Overlay::pick(Overlay::Window, this);
+        if (r.ok && !r.window.isEmpty()) set(r.window);
+    });
+    menu.addAction(QStringLiteral("Type its name…"), this, [this] { m_inspector->showMacro(); });
+    menu.exec(m_intoChip->mapToGlobal(QPoint(0, m_intoChip->height() + 4)));
 }
 
 void MacroPage::updateHeader() {
     const Macro *m = m_doc->macro();
-    for (QWidget *w : {static_cast<QWidget *>(m_enabled), static_cast<QWidget *>(m_star), static_cast<QWidget *>(m_triggerChip), static_cast<QWidget *>(m_playChip)}) w->setVisible(m);
+    for (QWidget *w : {static_cast<QWidget *>(m_enabled), static_cast<QWidget *>(m_star), static_cast<QWidget *>(m_triggerChip), static_cast<QWidget *>(m_playChip), static_cast<QWidget *>(m_intoChip)}) w->setVisible(m);
     m_name->setEnabled(m);
     for (auto *b : {m_playBtn, m_pauseBtn, m_stopBtn, m_stepBtn}) b->setEnabled(m);
     if (!m) {
@@ -621,12 +686,19 @@ void MacroPage::updateHeader() {
     if (!m_name->hasFocus()) m_name->setText(m->name);
     m_enabled->setChecked(m->on);
     Theme::setGlyph(m_star, m->favourite ? QStringLiteral("starred") : QStringLiteral("star"));
-    m_star->setStyleSheet(m->favourite ? QStringLiteral("color: %1;").arg(Theme::ACCENT.name()) : QString());
+    if (const QString css = m->favourite ? QStringLiteral("color: %1;").arg(Theme::ACCENT.name()) : QString(); m_star->styleSheet() != css) m_star->setStyleSheet(css);
     QStringList t;
     for (const Trigger &x : m->triggers)
         if (x.on) t << triggerDefs().summary(x.kind, x.p, lib());
     m_triggerChip->setText(t.isEmpty() ? QStringLiteral("No trigger") : t.size() > 1 ? QStringLiteral("%1  +%2").arg(t.first().left(26)).arg(t.size() - 1) : t.first().left(34));
     if (!flows()) m_playChip->setText(m->play.text());
+    const QString into = m->play.into;
+    m_intoChip->setText(intoText(into));
+    if (const QString css = into.isEmpty() ? QString() : QStringLiteral("color: %1;").arg(Theme::ACCENT.name()); m_intoChip->styleSheet() != css) m_intoChip->setStyleSheet(css);
+    m_intoChip->setToolTip(into.isEmpty() ? QStringLiteral("Where its keys, text and clicks go: now to the window in front, as real input.\nClick to send them to a window or program in the background instead")
+                                          : QStringLiteral("Its keys, text and clicks go to “%1” in the background: it doesn't have to be in front, and your keyboard and mouse stay yours.\nWorks with most ordinary programs; most games don't take it").arg(into));
+    m_intoChip->setAccessibleDescription(into.isEmpty() ? QStringLiteral("Sends to the window in front, as real input") : QStringLiteral("Sends to %1 in the background").arg(into));
+    m_head->invalidate();  // the chips' new texts: their sizes are asked again, not taken from before
     if (m_panel) m_panel->setFlow(m->name);
     m_info->setText(QStringLiteral("%1 actions").arg(m->actions.size()));
     if (!m_speed->hasFocus()) m_speed->setValue(m->play.speed);
@@ -832,7 +904,8 @@ void MacroPage::recheck() {
     if (w) l << (w == 1 ? QStringLiteral("1 warning") : QStringLiteral("%1 warnings").arg(w));
     if (h && !e && !w) l << (h == 1 ? QStringLiteral("1 hint") : QStringLiteral("%1 hints").arg(h));
     m_playChip->setText(l.isEmpty() ? QStringLiteral("Looks fine") : l.join(QStringLiteral(", ")));
-    m_playChip->setStyleSheet(e ? QStringLiteral("color: %1;").arg(Theme::ERROR_.name()) : w ? QStringLiteral("color: %1;").arg(Theme::ACCENT.name()) : QString());
+    // only when it changes: a style sheet set again on every update can leave the chips beside it squeezed
+    if (const QString css = e ? QStringLiteral("color: %1;").arg(Theme::ERROR_.name()) : w ? QStringLiteral("color: %1;").arg(Theme::ACCENT.name()) : QString(); m_playChip->styleSheet() != css) m_playChip->setStyleSheet(css);
     m_inspector->showFindings();
 }
 
@@ -1193,6 +1266,7 @@ void MacroPage::play(int from, int to, bool step) {
     bool hands = !flows();  // a flow that presses nothing needs no window in front
     for (const Action &a : m->actions)
         if (const Def *d = actionDefs().find(a.type)) hands |= d->cat == QLatin1String("Keyboard") || d->cat == QLatin1String("Mouse") || a.type == QLatin1String("clip.copy") || a.type == QLatin1String("va.type");
+    if (!m->play.into.isEmpty()) hands = false;  // it sends to its window in the background: Keyrondo may stay in front
     if (m_panel) m_panel->began();
     const double delay = hands ? lib()->setting(QStringLiteral("testDelay"), 0.5).toDouble() : 0;
     const bool back = hands && lib()->setting(QStringLiteral("testBack"), true).toBool() && m_lastWindow;

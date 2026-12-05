@@ -115,8 +115,9 @@ void Run::execute() {
             finished = true;
             return;
         }
+        aim();
         for (const Keys::Code c : releaseFirst)
-            if (host.keyDown(c)) {
+            if (!m_target && host.keyDown(c)) {
                 if (Keys::modOf(c) & (Keys::Win | Keys::Alt)) WinOutput::maskModifier();
                 m_batch.key(c, false);
             }
@@ -193,6 +194,21 @@ void Run::execute() {
     if (m_light) host.light(false);
     finished = true;
 }
+
+// A macro that plays into a window in the background: everything goes there from now on, and nothing as real input.
+void Run::aim() {
+    const QString spec = prog->play.into;
+    if (spec.isEmpty()) return;
+    const Win::Hwnd h = Win::find(spec);
+    if (!h) throw RunError{QStringLiteral("there's no window “%1” to send to").arg(spec)};
+    m_target = h;
+    m_into = std::make_unique<PostOutput>(h);
+    m_batch.setReal(*m_into);
+    m_batch.setPace(nullptr);  // a game's limit is of the game in front
+    m_wantLight = false;       // nothing goes past the keyboard hook anyway
+}
+
+quintptr Run::front() const { return m_target ? m_target : Win::active(); }
 
 // Between two repeats.
 void Run::gap() {
@@ -330,6 +346,7 @@ void Run::check() {
         m_stopFlag = true;
         throw StopRun{};
     }
+    if (m_into && m_into->gone()) throw RunError{QStringLiteral("the window “%1” was closed").arg(prog->play.into)};
     if (m_paused) flush();
     while (m_paused) {
         Clock::waitFor(m_resume, &stopSig, 200);
@@ -1090,6 +1107,7 @@ void Run::type(const QString &s, double perCharMs) {
 }
 
 void Run::paste(const QString &s) {
+    if (m_target) return type(s, 0);  // Ctrl+V would need the real Ctrl key held: the text itself, and the clipboard stays as it is
     const Win::ClipData old = Win::saveClip();
     if (!Win::setClipText(s)) throw RunError{QStringLiteral("the clipboard is busy")};
     tap(Keys::Combo::parse(QStringLiteral("Ctrl+V")), 0);
@@ -1108,7 +1126,7 @@ QPoint Run::where(const QJsonObject &p, const char *key, const char *relKey) {
     const QByteArray x = QByteArray(key) + 'x', y = QByteArray(key) + 'y';
     const QPoint pt(integer(p, x.constData()), integer(p, y.constData()));
     const QString rel = raw(p, relKey);
-    if (rel == QLatin1String("window")) return pt + Win::info(Win::active()).rect.topLeft();
+    if (rel == QLatin1String("window")) return pt + Win::info(front()).rect.topLeft();
     if (rel == QLatin1String("cursor")) return pt + m_batch.cursor();
     return pt;
 }

@@ -1,6 +1,7 @@
 #include "engine/output.h"
 
 #include <QVarLengthArray>
+#include "engine/winutil.h"
 #include <QVector>
 #include <utility>
 #define WIN32_LEAN_AND_MEAN
@@ -230,4 +231,126 @@ QPoint WinOutput::cursor() {
 void WinOutput::maskModifier() {
     INPUT in[2] = {keyInput(0xE8, 0, 0), keyInput(0xE8, 0, KEYEVENTF_KEYUP)};  // 0xE8 is assigned to nothing
     ::send(in, 2);
+}
+
+// ----------------------------------------------------------------------------------- a window in the background
+PostOutput::PostOutput(quintptr hwnd) : m_hwnd(hwnd) {
+    const HWND h = HWND(hwnd);
+    RECT r{};
+    GetClientRect(h, &r);
+    POINT p{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    ClientToScreen(h, &p);
+    m_at = {p.x, p.y};
+}
+
+bool PostOutput::post(quintptr to, unsigned msg, quintptr w, qintptr l) {
+    if (PostMessageW(HWND(to), msg, WPARAM(w), LPARAM(l))) return true;
+    if (!IsWindow(HWND(m_hwnd))) m_gone = true;
+    return false;
+}
+
+quintptr PostOutput::focus() {
+    const qint64 now = qint64(GetTickCount64());
+    if (!m_focus || now - m_focusAt > 100 || !IsWindow(HWND(m_focus))) m_focus = Win::focusIn(m_hwnd), m_focusAt = now;
+    return m_focus;
+}
+
+quintptr PostOutput::mouseKeys() const { return m_buttons | (m_shift ? MK_SHIFT : 0) | (m_ctrl ? MK_CONTROL : 0); }
+
+quintptr PostOutput::under(QPoint *client) {
+    HWND h = m_capture && IsWindow(HWND(m_capture)) ? HWND(m_capture) : HWND(m_hwnd);
+    POINT p{m_at.x(), m_at.y()};
+    ScreenToClient(h, &p);
+    if (!m_capture)
+        for (;;) {  // down to the control that is really there
+            const HWND c = ChildWindowFromPointEx(h, p, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
+            if (!c || c == h) break;
+            MapWindowPoints(h, c, &p, 1);
+            h = c;
+        }
+    *client = {p.x, p.y};
+    return quintptr(h);
+}
+
+void PostOutput::key(Keys::Code c, bool down) {
+    if (Keys::kind(c) != Keys::Keyboard) return;
+    UINT vk = Keys::vk(c);
+    if (!vk) return;
+    const bool ext = Keys::extended(c);
+    // what a real keyboard gives a program: Shift, Ctrl and Alt without left or right
+    if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+    else if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+    else if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+    if (vk == VK_SHIFT) m_shift = down;
+    else if (vk == VK_CONTROL) m_ctrl = down;
+    else if (vk == VK_MENU) m_alt = down;
+    // with Alt (not AltGr, which is Ctrl+Alt) and for F10, Windows sends the "system" kind
+    const bool sys = (m_alt || vk == VK_MENU || vk == VK_F10) && !m_ctrl;
+    const UINT msg = sys ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : (down ? WM_KEYDOWN : WM_KEYUP);
+    qintptr l = 1 | (qintptr(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xff) << 16);
+    if (ext) l |= qintptr(1) << 24;
+    if (m_alt && sys) l |= qintptr(1) << 29;
+    if (!down) l |= (qintptr(1) << 30) | (qintptr(1) << 31);
+    post(focus(), msg, vk, l);
+}
+
+void PostOutput::text(const QString &s) {
+    const quintptr f = focus();
+    for (const QChar c : s)
+        if (c != QLatin1Char('\r')) post(f, WM_CHAR, c == QLatin1Char('\n') ? L'\r' : c.unicode(), 1);
+}
+
+void PostOutput::moveTo(int x, int y) {
+    m_at = {x, y};
+    QPoint p;
+    const quintptr h = under(&p);
+    post(h, WM_MOUSEMOVE, mouseKeys(), MAKELPARAM(p.x(), p.y()));
+}
+
+void PostOutput::wheel(int dx, int dy) {
+    QPoint p;
+    const quintptr h = under(&p);
+    const LPARAM at = MAKELPARAM(m_at.x(), m_at.y());  // the wheel's messages are in screen coordinates
+    if (dy) post(h, WM_MOUSEWHEEL, MAKEWPARAM(WORD(mouseKeys()), WORD(short(dy))), at);
+    if (dx) post(h, WM_MOUSEHWHEEL, MAKEWPARAM(WORD(mouseKeys()), WORD(short(dx))), at);
+}
+
+void PostOutput::button(Keys::Code c, bool down) {
+    UINT d, u, dbl;
+    quint32 mk;
+    WORD x = 0;
+    switch (Keys::vk(c)) {
+    case Keys::LButton: d = WM_LBUTTONDOWN, u = WM_LBUTTONUP, dbl = WM_LBUTTONDBLCLK, mk = MK_LBUTTON; break;
+    case Keys::RButton: d = WM_RBUTTONDOWN, u = WM_RBUTTONUP, dbl = WM_RBUTTONDBLCLK, mk = MK_RBUTTON; break;
+    case Keys::MButton: d = WM_MBUTTONDOWN, u = WM_MBUTTONUP, dbl = WM_MBUTTONDBLCLK, mk = MK_MBUTTON; break;
+    case Keys::XButton1: d = WM_XBUTTONDOWN, u = WM_XBUTTONUP, dbl = WM_XBUTTONDBLCLK, mk = MK_XBUTTON1, x = XBUTTON1; break;
+    case Keys::XButton2: d = WM_XBUTTONDOWN, u = WM_XBUTTONUP, dbl = WM_XBUTTONDBLCLK, mk = MK_XBUTTON2, x = XBUTTON2; break;
+    case Keys::WheelUp: if (down) wheel(0, 120); return;
+    case Keys::WheelDown: if (down) wheel(0, -120); return;
+    case Keys::WheelLeft: if (down) wheel(-120, 0); return;
+    case Keys::WheelRight: if (down) wheel(120, 0); return;
+    default: return;
+    }
+    // the physical left button, as everywhere in Keyrondo: with the buttons swapped, programs hear of the right one
+    if (GetSystemMetrics(SM_SWAPBUTTON) && (mk == MK_LBUTTON || mk == MK_RBUTTON)) {
+        const bool left = mk == MK_LBUTTON;
+        d = left ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, u = left ? WM_RBUTTONUP : WM_LBUTTONUP, dbl = left ? WM_RBUTTONDBLCLK : WM_LBUTTONDBLCLK;
+        mk = left ? MK_RBUTTON : MK_LBUTTON;
+    }
+    QPoint p;
+    const quintptr h = under(&p);
+    UINT msg = down ? d : u;
+    if (down) {
+        // a second press soon after, in the same place: Windows makes it a double click for windows that want them
+        const qint64 now = qint64(GetTickCount64());
+        if (m_lastMsg == d && m_lastWnd == h && now - m_lastTime <= qint64(GetDoubleClickTime()) && qAbs(m_lastAt.x() - p.x()) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+            qAbs(m_lastAt.y() - p.y()) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2 && (GetClassLongPtrW(HWND(h), GCL_STYLE) & CS_DBLCLKS)) {
+            msg = dbl;
+            m_lastMsg = 0;  // a third press is an ordinary one again
+        } else m_lastMsg = d, m_lastWnd = h, m_lastAt = p, m_lastTime = now;
+        m_buttons |= mk;
+        if (!m_capture) m_capture = h;  // what was pressed hears of the release too, wherever the pointer is then
+    } else m_buttons &= ~mk;
+    post(h, msg, x ? MAKEWPARAM(WORD(mouseKeys()), x) : WPARAM(mouseKeys()), MAKELPARAM(p.x(), p.y()));
+    if (!m_buttons) m_capture = 0;
 }

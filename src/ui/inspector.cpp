@@ -367,6 +367,7 @@ void Inspector::buildMacro() {
     // ---- triggers
     auto *tg = new QGroupBox(QStringLiteral("Triggers"));
     auto *tl = new QVBoxLayout(tg);
+    QList<QPushButton *> titles;  // two lines each
     tl->setSpacing(6);
     if (m->triggers.isEmpty()) tl->addWidget(Theme::dim(flow ? QStringLiteral("Nothing starts this flow by itself yet. Give it a time, a folder, a mail, a key…") : QStringLiteral("Nothing starts this macro yet. Give it a key, a time, a program…"), true));
     for (const Trigger &t : std::as_const(m->triggers)) {
@@ -386,6 +387,7 @@ void Inspector::buildMacro() {
         txt->setStyleSheet(QStringLiteral("QPushButton { text-align: left; background: transparent; border: none; padding: 4px; }"));
         txt->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         txt->setToolTip(triggerDefs().summary(t.kind, t.p, m_d->library()));
+        titles << txt;
         auto *del = Theme::iconButton(QStringLiteral("close"), QStringLiteral("Remove"), 11);
         h->addWidget(on);
         h->addWidget(ic);
@@ -472,10 +474,11 @@ void Inspector::buildMacro() {
         auto *hl = new QVBoxLayout(hg);
         static Def runDef;
         runDef = Def();
-        runDef.params = {P::of(PT::MacroRef, "onFail", "When it fails, run"), P::num("limit", "Stop it after", 0).sfx("s").range(0, 1e7).hint("0: it may take as long as it likes"), P::check("picture", "Keep a picture of the screen when it fails").hint("Runs shows it. Off for flows with things on the screen that nobody else should see"),
+        runDef.params = {P::of(PT::Window, "into", "Send to").hint("A window or program in the background: its keys, text and clicks go there as window messages, wherever it is and whatever is in front, and your keyboard and mouse stay yours. Works with most ordinary programs; most games don't take it. Empty: real input, to the window in front"),
+                         P::of(PT::MacroRef, "onFail", "When it fails, run"), P::num("limit", "Stop it after", 0).sfx("s").range(0, 1e7).hint("0: it may take as long as it likes"), P::check("picture", "Keep a picture of the screen when it fails").hint("Runs shows it. Off for flows with things on the screen that nobody else should see"),
                          P::choice("again", "Started again while running", {{"ignore", "Ignore it"}, {"restart", "Start over"}, {"stop", "Stop"}, {"queue", "Run again afterwards"}, {"parallel", "Run side by side"}})};
         auto *hf = new Form(m_c);
-        hf->setDef(&runDef, {{"onFail", m->onFail}, {"limit", m->limit}, {"picture", m->picture}, {"again", m->play.toJson().value("again").toString(QStringLiteral("ignore"))}});
+        hf->setDef(&runDef, {{"into", m->play.into}, {"onFail", m->onFail}, {"limit", m->limit}, {"picture", m->picture}, {"again", m->play.toJson().value("again").toString(QStringLiteral("ignore"))}});
         hl->addWidget(hf);
         connect(hf, &Form::changed, this, [this, mac](const QJsonObject &o) {
             Macro *x = mac();
@@ -485,6 +488,7 @@ void Inspector::buildMacro() {
             x->picture = o.value("picture").toBool();
             QJsonObject p = x->play.toJson();
             p["again"] = o.value("again");
+            p["into"] = o.value("into").toString().trimmed();
             x->play = Playback::fromJson(p);
             touch();
         });
@@ -496,7 +500,8 @@ void Inspector::buildMacro() {
     if (flow) pg->hide();  // never show() what has no place yet: without a parent it opens as a window of its own, for a moment
     auto *pl = new QVBoxLayout(pg);
     Def pd;
-    pd.params = {P::choice("mode", "Mode", {{"once", "Play once"}, {"count", "Play a number of times"}, {"hold", "Play while pressed"}, {"toggle", "Toggle: press to start, press to stop"}, {"sequence", "Press / hold / release parts"}, {"cycle", "Next step per press"}}),
+    pd.params = {P::of(PT::Window, "into", "Send to").hint("A window or program in the background: its keys, text and clicks go there as window messages, wherever it is and whatever is in front, and your keyboard and mouse stay yours. Works with most ordinary programs; most games don't take it. Empty: real input, to the window in front"),
+                 P::choice("mode", "Mode", {{"once", "Play once"}, {"count", "Play a number of times"}, {"hold", "Play while pressed"}, {"toggle", "Toggle: press to start, press to stop"}, {"sequence", "Press / hold / release parts"}, {"cycle", "Next step per press"}}),
                  P::num("count", "Times", 2).range(1, 1e6).when("mode=count"),
                  P::num("gapMin", "Pause between", 0).timed().range(0, 1e7).when("mode=count|hold|toggle|sequence"),
                  P::num("gapMax", "up to", 0).timed().range(0, 1e7).when("mode=count|hold|toggle|sequence").hint("More than the first number: a random time between the two"),
@@ -685,6 +690,11 @@ void Inspector::buildMacro() {
     v->addWidget(og);
     v->addStretch(1);
     m_macroScroll->setWidget(body);
+    // a trigger's name and what it is, in full: the card's row is otherwise as high as before the font was applied, one line
+    for (QPushButton *t : std::as_const(titles)) {
+        t->ensurePolished();
+        t->setMinimumHeight(t->sizeHint().height());
+    }
 }
 
 void Inspector::showFindings() {

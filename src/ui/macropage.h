@@ -92,7 +92,8 @@ private:
     QLineEdit *m_search, *m_name;
     QToolButton *m_star, *m_enabled;
     QLabel *m_info;
-    QPushButton *m_triggerChip, *m_playChip, *m_recBtn;
+    QPushButton *m_triggerChip, *m_playChip, *m_intoChip, *m_recBtn;
+    void intoMenu();                    // where its keys, text and clicks go
     ActionList *m_list;
     Inspector *m_inspector;
     TimelinePanel *m_timeline;
@@ -110,6 +111,7 @@ private:
     quintptr m_lastWindow = 0;
     bool m_recordNew = false;
     class QHBoxLayout *m_quick;
+    class QHBoxLayout *m_head = nullptr;  // the name and the chips
     QStringList m_quickNow;
     QString m_filterFolder;
     bool m_building = false;

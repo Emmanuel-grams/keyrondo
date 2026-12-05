@@ -49,6 +49,36 @@ public:
     static bool scanCodesOnly;
 };
 
+// To one window in the background, as window messages: it doesn't have to be in front, and the keyboard and the pointer
+// stay the user's. Programs that read the keyboard or the mouse directly (most games) get nothing. Any thread.
+class PostOutput : public Output {
+public:
+    explicit PostOutput(quintptr hwnd);
+    bool gone() const { return m_gone; }  // the window was closed
+    void key(Keys::Code c, bool down) override;
+    void button(Keys::Code c, bool down) override;
+    void wheel(int dx, int dy) override;
+    void moveTo(int x, int y) override;
+    void moveBy(int dx, int dy) override { moveTo(m_at.x() + dx, m_at.y() + dy); }
+    void text(const QString &s) override;
+    QPoint cursor() override { return m_at; }  // its own pointer, on the screen; it begins in the middle of the window
+
+private:
+    bool post(quintptr to, unsigned msg, quintptr w, qintptr l);
+    quintptr focus();                    // what takes keys in it
+    quintptr under(QPoint *client);      // the child window at the pointer, and where that is in it
+    quintptr mouseKeys() const;          // MK_ flags
+    quintptr m_hwnd, m_focus = 0, m_capture = 0;
+    qint64 m_focusAt = 0;
+    QPoint m_at;
+    quint32 m_buttons = 0;               // MK_ flags of the buttons it holds
+    bool m_shift = false, m_ctrl = false, m_alt = false, m_gone = false;
+    unsigned m_lastMsg = 0;              // for double clicks
+    quintptr m_lastWnd = 0;
+    QPoint m_lastAt;
+    qint64 m_lastTime = 0;
+};
+
 // What the game in front can take: microseconds a key has to stay down, and up.
 struct GameLimit {
     int hold = 0, gap = 0;
@@ -67,6 +97,7 @@ struct Pace {
 class Batch : public Output {
 public:
     explicit Batch(Output &real) : m_real(&real) {}
+    void setReal(Output &real) { m_real = &real; }
     void setOn(bool on, int limit) { m_on = on, m_limit = limit; }
     bool on() const { return m_on; }
     void setPace(Pace *p) { m_pace = p; }

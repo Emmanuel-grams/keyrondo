@@ -31,6 +31,9 @@ Keyrondo has three sides, and a switch between them at the top left. The menus a
 - **Play** once, a number of times, while a key is held, as a toggle, in press / hold / release parts, or one step per press.
   Delays don't drift, any macro stops at once, and no key ever stays stuck. Every macro in the list has a ▶ of its own, so you
   can play one without setting a key for it; it turns into ■ while it runs.
+- **Play into a window in the background**: a macro can send its keys, text and clicks to one window or program, chosen beside
+  its name, while you go on using yours. It works with most ordinary programs; most games read the keyboard and mouse directly
+  and get nothing this way.
 - **524 ready-made macros** to set to your keys and add: movement, clicking, combos, fighting game motions, survival, strategy, racing and
   flight, chat, streaming, timers, controllers, retro, easier play… [All of them](docs/LIBRARY.md)
 - **Start it** with any key, mouse button or wheel, keys in a row, typed text, a controller, a mouse gesture, a spoken command, a pad or
@@ -43,8 +46,8 @@ Keyrondo has three sides, and a switch between them at the top left. The menus a
 - **Devices**: a macro can take its input from certain keyboards, mice or controllers only. Checks for all of them, with a
   **3D skeleton of your controller** that follows the one in your hands.
 - **Tools**: an auto clicker, what's under the pointer (copied, or put into a macro), a key tester, rollover, click speed and
-  reaction, windows kept on top, sized exactly or borderless, a stopwatch, keep awake, free hotkeys, keys on screen and an input
-  overlay for OBS.
+  reaction, windows kept on top, sized exactly or borderless, a **frame rate limit** set in the NVIDIA driver for as long as you
+  want, a stopwatch, keep awake, free hotkeys, keys on screen and an input overlay for OBS.
 - **Blocked games**: while a game on your list runs, macros are off. Nothing here hides from anti-cheat.
 
 ![The check of a controller](docs/pad.png)
@@ -200,6 +203,9 @@ A second start hands these over to the copy that is already running.
 - **Games:** many online games forbid macros, and some kick or ban for them. Check a game's rules first, and see *Blocked
   games*. Keyrondo sends ordinary Windows input and does nothing to hide it. The same goes for Assistance: SOCD, aim help and the
   slowdown over targets are against the rules of many competitive games, and Assistance is off while a blocked game runs.
+- **The frame rate limit** needs an NVIDIA graphics card. It's the driver's own Max Frame Rate, kept in the driver's profile for
+  that program, so nothing is put into the game. The driver reads it when the program starts, so set it before you start the game,
+  or restart the game. Putting it back also counts from the next start.
 - **Administrator windows** can't be reached by ordinary programs. The status bar says so when one is in front; use
   *File › Restart as administrator*.
 - **Recording records everything you type**, passwords too. Nothing is saved until the recording ends, and nothing
