@@ -3705,6 +3705,9 @@ private slots:
         QVERIFY2(err.contains(QLatin1String("no published release")), qPrintable(err));
         checkIt(u, QStringLiteral("https://github.com/cli/cli/blob/trunk/README.md"), &err);
         QVERIFY(!err.isEmpty());
+        const UpdateInfo own = checkIt(u, QStringLiteral("Emmanuel-grams/keyrondo"), &err);  // Keyrondo's own: signed since 3.4.1
+        QVERIFY2(err.isEmpty() && !own.signedBy.isEmpty() && !Updater::newerThan(Updater::current(), own.version), qPrintable(err));
+        qInfo("Keyrondo's latest release: %s, signed with the %s key", qPrintable(own.version), qPrintable(own.signedBy));
     }
     // ------------------------------------------------------------------------------------------- the release key
     void signing() {
